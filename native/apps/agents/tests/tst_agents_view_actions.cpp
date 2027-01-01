@@ -488,19 +488,30 @@ private Q_SLOTS:
             return checkOps && checkGpu && checkLab && newField && newBtn;
         }));
 
+        // Let LabelsSheet enter / OrganiseMenu exit transitions settle before clicking checkboxes.
+        QTest::qWait(250);
         // Click two checkboxes back-to-back while PATCH is delayed 150ms -> BOTH end up attached.
         clickItem(m_win, checkOps);
+        QTest::qWait(20);
         clickItem(m_win, checkGpu);
-        QVERIFY(waitFor([this, cid] {
+        QVERIFY2(waitFor([this, cid] {
             const QVariantList ids = m_dir->agentLabelIds(cid);
             return ids.contains(1) && ids.contains(2);
-        }));
+        }), qPrintable(u"got labels=%1 err=%2"_s
+                           .arg(QString::number(m_dir->agentLabelIds(cid).size()),
+                                m_dir->viewActionError())));
         // Wait for server PATCHes to settle and verify both persisted.
         QTest::qWait(600);
         const QVariantList afterTwo = m_dir->agentLabelIds(cid);
         QVERIFY(afterTwo.contains(1) && afterTwo.contains(2));
 
         // Create a new label AND immediately tick "lab" during the 150ms POST delay -> BOTH persist.
+        QVERIFY(waitFor([&] {
+            checkLab = findVisibleByName(m_win->contentItem(), u"labelCheck_lab"_s);
+            newField = findVisibleByName(m_win->contentItem(), u"newLabelField"_s);
+            newBtn = findVisibleByName(m_win->contentItem(), u"newLabelCreate"_s);
+            return checkLab && newField && newBtn;
+        }));
         newField->setProperty("text", u"edge"_s);
         clickItem(m_win, newBtn);
         clickItem(m_win, checkLab);
@@ -537,6 +548,177 @@ private Q_SLOTS:
         QVERIFY(!m_dir->agentLabelIds(cid).contains(1));
     }
 
+    void group_crud_and_collapse_survives_reload()
+    {
+        const QString cid = u"researcher-20261101-100000"_s;
+        startWindow(u"dark"_s, 1000, 680);
+        m_dir->createGroup(u"Research"_s, u"teal"_s, QVariantList{cid});
+        QVERIFY(waitFor([this] { return m_dir->groups().size() == 1; }));
+        const QVariantMap g = m_dir->groups().first().toMap();
+        const int gid = g.value(u"id"_s).toInt();
+        QCOMPARE(g.value(u"name"_s).toString(), u"Research"_s);
+        QCOMPARE(g.value(u"colour"_s).toString(), u"teal"_s);
+        QCOMPARE(g.value(u"count"_s).toInt(), 1);
+        QCOMPARE(g.value(u"collapsed"_s).toBool(), false);
+
+        m_dir->renameGroup(gid, u"Lab"_s);
+        m_dir->setGroupColour(gid, u"blue"_s);
+        m_dir->setGroupCollapsed(gid, true);
+        QVERIFY(waitFor([this, gid] {
+            if (m_dir->groups().isEmpty()) return false;
+            const QVariantMap gm = m_dir->groups().first().toMap();
+            return gm.value(u"id"_s).toInt() == gid
+                && gm.value(u"name"_s).toString() == u"Lab"_s
+                && gm.value(u"colour"_s).toString() == u"blue"_s
+                && gm.value(u"collapsed"_s).toBool() == true;
+        }));
+        m_dir->refresh();
+        QVERIFY(waitFor([this] {
+            return m_dir->groups().size() == 1 && m_dir->groups().first().toMap().value(u"collapsed"_s).toBool() == true;
+        }));
+
+        m_dir->deleteGroup(gid);
+        QVERIFY(waitFor([this] {
+            return m_dir->groups().isEmpty() && m_dir->agent(u"researcher"_s).value(u"group_id"_s).isNull();
+        }));
+    }
+
+    void agent_colour_set_and_clear()
+    {
+        const QString cid = u"researcher-20261101-100000"_s;
+        startWindow(u"dark"_s, 1000, 680);
+        m_dir->setAgentColour(cid, u"orange"_s);
+        QVERIFY(waitFor([this] {
+            return m_dir->agent(u"researcher"_s).value(u"colour"_s).toString() == u"orange"_s;
+        }));
+        m_dir->setAgentColour(cid, u""_s);
+        QVERIFY(waitFor([this] {
+            return m_dir->agent(u"researcher"_s).value(u"colour"_s).toString().isEmpty();
+        }));
+    }
+
+    void add_and_remove_agent_group()
+    {
+        const QString rId = u"researcher-20261101-100000"_s;
+        const QString bId = u"builder-20261101-100000"_s;
+        startWindow(u"dark"_s, 1000, 680);
+        m_dir->createGroup(u"Core"_s, u"blue"_s, QVariantList{rId});
+        QVERIFY(waitFor([this] { return m_dir->groups().size() == 1; }));
+        const int gid = m_dir->groups().first().toMap().value(u"id"_s).toInt();
+
+        m_dir->addAgentToGroup(bId, gid);
+        QVERIFY(waitFor([this, gid] {
+            return m_dir->agent(u"builder"_s).value(u"group_id"_s).toInt() == gid
+                && m_dir->groups().first().toMap().value(u"count"_s).toInt() == 2;
+        }));
+
+        m_dir->removeAgentFromGroup(bId);
+        QVERIFY(waitFor([this] {
+            return m_dir->agent(u"builder"_s).value(u"group_id"_s).isNull()
+                && m_dir->groups().first().toMap().value(u"count"_s).toInt() == 1;
+        }));
+    }
+
+    void move_agent_and_group_up_down_excludes_taos()
+    {
+        const QString rId = u"researcher-20261101-100000"_s;
+        const QString aId = u"analyst-20261101-100000"_s;
+        startWindow(u"dark"_s, 1000, 680);
+        m_dir->createGroup(u"First"_s, u"teal"_s, QVariantList{rId, aId});
+        QVERIFY(waitFor([this] { return m_dir->groups().size() == 1; }));
+        const int g1 = m_dir->groups().first().toMap().value(u"id"_s).toInt();
+        m_dir->createGroup(u"Second"_s, u"purple"_s, QVariantList{});
+        QVERIFY(waitFor([this] { return m_dir->groups().size() == 2; }));
+        const int g2 = m_dir->groups().at(1).toMap().value(u"id"_s).toInt();
+
+        QVERIFY(!m_dir->canMoveAgentUp(u"taos-agent"_s));
+        QVERIFY(!m_dir->canMoveAgentDown(u"taos-agent"_s));
+        QVERIFY(m_dir->canMoveAgentDown(rId));
+        QVERIFY(!m_dir->canMoveAgentUp(rId));
+        QVERIFY(m_dir->canMoveGroupDown(g1));
+        QVERIFY(m_dir->canMoveGroupUp(g2));
+
+        m_dir->moveAgentDown(rId);
+        QVERIFY(waitFor([this] {
+            return m_dir->agent(u"analyst"_s).value(u"position"_s).toInt()
+                 < m_dir->agent(u"researcher"_s).value(u"position"_s).toInt();
+        }));
+        m_dir->moveGroupUp(g2);
+        QVERIFY(waitFor([this, g2] {
+            return m_dir->groups().first().toMap().value(u"id"_s).toInt() == g2;
+        }));
+
+        // Verify no PUT layout body ever included "taos-agent".
+        const QJsonArray calls = getJsonArray(m_fake->url().toString() + u"/__fake/view_patches"_s);
+        for (const QJsonValue &v : calls) {
+            const QJsonObject c = v.toObject();
+            if (c.value(u"method"_s).toString() != u"PUT"_s)
+                continue;
+            const QJsonObject body = c.value(u"body"_s).toObject();
+            for (const QJsonValue &u : body.value(u"ungrouped"_s).toArray())
+                QVERIFY(u.toString() != u"taos-agent"_s);
+            for (const QJsonValue &g : body.value(u"groups"_s).toArray()) {
+                for (const QJsonValue &m : g.toObject().value(u"agents"_s).toArray())
+                    QVERIFY(m.toString() != u"taos-agent"_s);
+            }
+        }
+    }
+
+    void rename_then_move_up_chains_revision_without_409()
+    {
+        const QString rId = u"researcher-20261101-100000"_s;
+        const QString aId = u"analyst-20261101-100000"_s;
+        startWindow(u"dark"_s, 1000, 680, {{u"view_delay_ms"_s, 100}});
+        m_dir->createGroup(u"Chain"_s, u"green"_s, QVariantList{aId, rId});
+        QVERIFY(waitFor([this] { return m_dir->groups().size() == 1; }));
+
+        // Enqueue rename immediately followed by moveAgentUp while server delays 100ms.
+        m_dir->renameAgent(rId, u"Chief Researcher"_s);
+        m_dir->moveAgentUp(rId);
+        QVERIFY(waitFor([this] {
+            return m_dir->agent(u"researcher"_s).value(u"shown_name"_s).toString() == u"Chief Researcher"_s
+                && m_dir->agent(u"researcher"_s).value(u"position"_s).toInt()
+                 < m_dir->agent(u"analyst"_s).value(u"position"_s).toInt();
+        }, 8000));
+        QCOMPARE(m_dir->viewActionError(), QString());
+    }
+
+    void stale_revision_layout_409_reloads_current()
+    {
+        const QString rId = u"researcher-20261101-100000"_s;
+        const QString aId = u"analyst-20261101-100000"_s;
+        startWindow(u"dark"_s, 1000, 680);
+        const int staleRev = m_dir->viewRevision();
+
+        // Simulate another device reordering and bumping revision.
+        m_fake->config({{u"external_reorder"_s, QJsonObject{{u"ungrouped"_s, QJsonArray{rId, aId}}}}});
+        QTest::qWait(100);
+
+        // Send a layout with the stale revision -> 409 reloads current and sets viewActionError.
+        m_dir->putLayout(staleRev, QVariantList{}, QVariantList{aId, rId});
+        QVERIFY(waitFor([this] {
+            return m_dir->viewActionError().contains(u"another device"_s);
+        }));
+        QVERIFY(waitFor([this] {
+            return m_dir->agent(u"researcher"_s).value(u"position"_s).toInt() == 0
+                && m_dir->agent(u"analyst"_s).value(u"position"_s).toInt() == 1;
+        }));
+    }
+
+    void incomplete_blocks_layout_503()
+    {
+        const QString rId = u"researcher-20261101-100000"_s;
+        const QString aId = u"analyst-20261101-100000"_s;
+        startWindow(u"dark"_s, 1000, 680);
+        const int rev = m_dir->viewRevision();
+        m_fake->config({{u"directory_incomplete"_s, QJsonArray{u"registry"_s}}});
+        m_dir->putLayout(rev, QVariantList{}, QVariantList{rId, aId});
+        QVERIFY(waitFor([this] {
+            return !m_dir->viewActionError().isEmpty();
+        }));
+        QVERIFY(m_dir->viewActionError().contains(u"incomplete"_s, Qt::CaseInsensitive));
+    }
+
     void older_controller_fallback_hides_organise()
     {
         startWindow(u"dark"_s, 1000, 680, {{u"directory_404"_s, true}, {u"outside_agents"_s, QJsonArray{}}});
@@ -545,6 +727,169 @@ private Q_SLOTS:
         QTest::qWait(200);
         QQuickItem *orgBtn = findByName(m_win->contentItem(), u"organiseButton"_s);
         QVERIFY(!orgBtn || !orgBtn->isVisible());
+    }
+
+    void groups_ui_organise_menu_and_disabled_reason()
+    {
+        const QString rId = u"researcher-20261101-100000"_s;
+        const QString aId = u"analyst-20261101-100000"_s;
+        startWindow(u"dark"_s, 1000, 680);
+
+        // With 0 groups: customGroupsView is NOT visible (no headings).
+        QQuickItem *cgv = findByName(m_win->contentItem(), u"customGroupsView"_s);
+        QVERIFY(!cgv || !cgv->isVisible());
+
+        // Create 2 groups -> customGroupsView becomes visible with headings and "Not grouped".
+        m_dir->createGroup(u"Research"_s, u"teal"_s, QVariantList{rId});
+        QVERIFY(waitFor([this] { return m_dir->groups().size() == 1; }));
+        const int g1 = m_dir->groups().first().toMap().value(u"id"_s).toInt();
+        m_dir->createGroup(u"Ops"_s, u"blue"_s, QVariantList{aId});
+        QVERIFY(waitFor([this] { return m_dir->groups().size() == 2; }));
+
+        QVERIFY(waitFor([&] {
+            cgv = findVisibleByName(m_win->contentItem(), u"customGroupsView"_s);
+            return cgv != nullptr;
+        }));
+        QVERIFY(findVisibleByName(m_win->contentItem(), u"customGroupHeader_"_s + QString::number(g1)) != nullptr);
+        QVERIFY(findVisibleByName(m_win->contentItem(), u"notGroupedSection"_s) != nullptr);
+
+        // Open Organise menu and verify exact items (no Choose picture).
+        m_win->setProperty("selected", u"researcher"_s);
+        QQuickItem *orgBtn = nullptr;
+        QVERIFY(waitFor([&] {
+            orgBtn = findVisibleByName(m_win->contentItem(), u"organiseButton"_s);
+            return orgBtn != nullptr && orgBtn->width() > 0;
+        }));
+        QTest::qWait(150);
+        clickItem(m_win, orgBtn);
+        QVERIFY(waitFor([this] {
+            return findVisibleByName(m_win->contentItem(), u"organise_rename"_s) != nullptr;
+        }));
+        for (const QString &name : {u"organise_rename"_s, u"organise_group"_s, u"organise_labels"_s,
+                                    u"organise_colour"_s, u"organise_moveUp"_s, u"organise_moveDown"_s,
+                                    u"organise_hide"_s}) {
+            QVERIFY2(findVisibleByName(m_win->contentItem(), name) != nullptr, qPrintable(name));
+        }
+        QVERIFY(findVisibleByName(m_win->contentItem(), u"organise_picture"_s) == nullptr);
+
+        // When groupByDevice is active, reorder reason line appears.
+        m_dir->setGroupByDevice(true);
+        QVERIFY(waitFor([this] {
+            QQuickItem *reason = findVisibleByName(m_win->contentItem(), u"organiseReorderReason"_s);
+            return reason != nullptr && reason->property("text").toString().contains(u"group by device"_s);
+        }));
+        m_dir->setGroupByDevice(false);
+        QTest::qWait(200);
+
+        // Collapsing a group updates collapsed state on server.
+        QQuickItem *toggle = nullptr;
+        QVERIFY(waitFor([&] {
+            toggle = findVisibleByName(m_win->contentItem(), u"customGroupToggle_"_s + QString::number(g1));
+            return toggle != nullptr && toggle->width() > 0;
+        }));
+        clickItem(m_win, toggle);
+        QVERIFY(waitFor([this, g1] {
+            return m_dir->groups().first().toMap().value(u"id"_s).toInt() == g1
+                && m_dir->groups().first().toMap().value(u"collapsed"_s).toBool() == true;
+        }));
+    }
+
+    void capture_5c1_shots()
+    {
+        const QString outDir = qEnvironmentVariable("AGENTS_5C1_SHOTS_DIR");
+        if (outDir.isEmpty())
+            QSKIP("AGENTS_5C1_SHOTS_DIR not set");
+        const QString variant = qEnvironmentVariable("TAOS_THEME_VARIANT", u"dark"_s);
+        QDir().mkpath(outDir);
+
+        const QString rId = u"researcher-20261101-100000"_s;
+        const QString aId = u"analyst-20261101-100000"_s;
+        const QString bId = u"builder-20261101-100000"_s;
+
+        // 1. Desktop: 2 coloured groups + Not grouped + taOS Agent on top + Organise menu open.
+        startWindow(variant, 1000, 680, {
+            {u"view_groups"_s, QJsonArray{
+                QJsonObject{{u"id"_s, 1}, {u"name"_s, u"Research"_s}, {u"colour"_s, u"teal"_s}, {u"position"_s, 0}, {u"collapsed"_s, false}},
+                QJsonObject{{u"id"_s, 2}, {u"name"_s, u"Ops"_s}, {u"colour"_s, u"blue"_s}, {u"position"_s, 1}, {u"collapsed"_s, false}},
+            }},
+            {u"view_group_ids"_s, QJsonObject{{rId, 1}, {aId, 2}, {bId, 2}}},
+            {u"view_positions"_s, QJsonObject{{rId, 0}, {aId, 1}, {bId, 2}}},
+            {u"view_labels"_s, QJsonArray{
+                QJsonObject{{u"id"_s, 1}, {u"text"_s, u"devices"_s}, {u"colour"_s, u"teal"_s}, {u"position"_s, 0}},
+            }},
+            {u"view_agent_labels"_s, QJsonObject{{rId, QJsonArray{1}}}},
+            {u"view_shown_names"_s, QJsonObject{}},
+        });
+        QVERIFY(waitFor([this] { return m_dir->groups().size() == 2; }));
+        m_dir->setAgentColour(rId, u"purple"_s);
+        QVERIFY(waitFor([this] { return m_dir->agent(u"researcher"_s).value(u"colour"_s).toString() == u"purple"_s; }));
+        m_win->setProperty("selected", u"researcher"_s);
+        QQuickItem *orgBtn = nullptr;
+        QVERIFY(waitFor([&] {
+            orgBtn = findVisibleByName(m_win->contentItem(), u"organiseButton"_s);
+            return orgBtn != nullptr && orgBtn->width() > 0;
+        }));
+        QTest::qWait(200);
+        clickItem(m_win, orgBtn);
+        QTest::mouseMove(m_win, QPoint(500, 340));
+        QTest::qWait(300);
+        m_win->grabWindow().save(outDir + u"/desktop-groups-organise-"_s + variant + u".png"_s);
+
+        // 2. Desktop: GroupPickerSheet open.
+        QQuickItem *groupChoice = findVisibleByName(m_win->contentItem(), u"organise_group"_s);
+        if (groupChoice)
+            clickItem(m_win, groupChoice);
+        QTest::mouseMove(m_win, QPoint(500, 340));
+        QTest::qWait(300);
+        m_win->grabWindow().save(outDir + u"/desktop-group-picker-"_s + variant + u".png"_s);
+        QQuickItem *gpCancel = findVisibleByName(m_win->contentItem(), u"groupPickerCancel"_s);
+        if (gpCancel)
+            clickItem(m_win, gpCancel);
+        QTest::qWait(200);
+
+        // 3. Desktop: ColourSheet open + coloured agent avatar.
+        openOrganiseAndPick(u"organise_colour"_s);
+        QTest::mouseMove(m_win, QPoint(500, 340));
+        QTest::qWait(300);
+        m_win->grabWindow().save(outDir + u"/desktop-colour-sheet-"_s + variant + u".png"_s);
+        QQuickItem *colCancel = findVisibleByName(m_win->contentItem(), u"colourCancel"_s);
+        if (colCancel)
+            clickItem(m_win, colCancel);
+        QTest::qWait(200);
+
+        // 4. Desktop: 1 group collapsed + GroupMenu open.
+        m_dir->setGroupCollapsed(1, true);
+        QVERIFY(waitFor([this] { return m_dir->groups().first().toMap().value(u"collapsed"_s).toBool() == true; }));
+        QQuickItem *gMore = findVisibleByName(m_win->contentItem(), u"customGroupMore_1"_s);
+        if (gMore)
+            clickItem(m_win, gMore);
+        QTest::mouseMove(m_win, QPoint(500, 340));
+        QTest::qWait(300);
+        m_win->grabWindow().save(outDir + u"/desktop-group-collapsed-menu-"_s + variant + u".png"_s);
+
+        // 5. Phone: sidebar with groups + Not grouped.
+        startWindow(variant, 393, 873, {
+            {u"view_groups"_s, QJsonArray{
+                QJsonObject{{u"id"_s, 1}, {u"name"_s, u"Research"_s}, {u"colour"_s, u"teal"_s}, {u"position"_s, 0}, {u"collapsed"_s, false}},
+                QJsonObject{{u"id"_s, 2}, {u"name"_s, u"Ops"_s}, {u"colour"_s, u"blue"_s}, {u"position"_s, 1}, {u"collapsed"_s, false}},
+            }},
+            {u"view_group_ids"_s, QJsonObject{{rId, 1}, {aId, 2}, {bId, 2}}},
+            {u"view_positions"_s, QJsonObject{{rId, 0}, {aId, 1}, {bId, 2}}},
+        });
+        QVERIFY(waitFor([this] { return m_dir->groups().size() == 2; }));
+        QTest::mouseMove(m_win, QPoint(200, 400));
+        QTest::qWait(300);
+        m_win->grabWindow().save(outDir + u"/phone-groups-"_s + variant + u".png"_s);
+
+        // 6. Phone: Organise bottom sheet.
+        m_win->setProperty("selected", u"researcher"_s);
+        QTest::qWait(250);
+        QQuickItem *pOrg = findVisibleByName(m_win->contentItem(), u"organiseButton"_s);
+        if (pOrg)
+            clickItem(m_win, pOrg);
+        QTest::mouseMove(m_win, QPoint(200, 400));
+        QTest::qWait(300);
+        m_win->grabWindow().save(outDir + u"/phone-organise-"_s + variant + u".png"_s);
     }
 
     void capture_5b_shots()

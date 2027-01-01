@@ -37,6 +37,7 @@ public:
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
     int roleOf(const char *name) const;
+    Q_INVOKABLE int roleOfName(const QString &name) const { return roleOf(name.toUtf8().constData()); }
     /// The shared words for machines; the list follows when they change.
     void setMachines(Taos::Machines *m);
     QString deviceLabel(const QVariantMap &device) const;
@@ -73,7 +74,10 @@ class AgentDirectory : public QObject
     Q_PROPERTY(int shownCount READ shownCount NOTIFY viewChanged)
     Q_PROPERTY(int hiddenCount READ hiddenCount NOTIFY stateChanged)
     Q_PROPERTY(QVariantList hiddenAgents READ hiddenAgents NOTIFY stateChanged)
-    Q_PROPERTY(QVariantList allLabels READ allLabels NOTIFY stateChanged)
+    Q_PROPERTY(QVariantList allLabels READ allLabels NOTIFY labelsCatalogChanged)
+    Q_PROPERTY(QVariantList groups READ groups NOTIFY stateChanged)
+    Q_PROPERTY(bool incomplete READ isIncomplete NOTIFY stateChanged)
+    Q_PROPERTY(int viewRevision READ viewRevision NOTIFY stateChanged)
     Q_PROPERTY(int labelFilter READ labelFilter WRITE setLabelFilter NOTIFY viewChanged)
     Q_PROPERTY(QString viewActionError READ viewActionError NOTIFY viewActionErrorChanged)
     Q_PROPERTY(bool viewSupported READ viewSupported NOTIFY stateChanged)
@@ -114,6 +118,9 @@ public:
     int hiddenCount() const { return m_hiddenCount; }
     QVariantList hiddenAgents() const { return m_hiddenAgents; }
     QVariantList allLabels() const { return m_allLabels; }
+    QVariantList groups() const { return m_groups; }
+    bool isIncomplete() const { return m_incomplete; }
+    int viewRevision() const { return m_viewRevision; }
     int labelFilter() const { return m_labelFilter; }
     void setLabelFilter(int id);
     QString viewActionError() const { return m_viewActionError; }
@@ -148,12 +155,31 @@ public:
     Q_INVOKABLE void clearActionError(const QString &name);
     Q_INVOKABLE void clearFilters();
     Q_INVOKABLE void renameAgent(const QString &agentId, const QString &shownName);
+    Q_INVOKABLE void setAgentColour(const QString &agentId, const QString &colour);
     Q_INVOKABLE void setAgentHidden(const QString &agentId, bool hidden);
     Q_INVOKABLE void setAgentLabels(const QString &agentId, const QVariantList &labelIds);
     Q_INVOKABLE void createLabel(const QString &text, const QString &colour,
                                  const QString &attachAgentId = QString());
     Q_INVOKABLE void updateLabel(int labelId, const QString &text, const QString &colour);
     Q_INVOKABLE void deleteLabel(int labelId);
+    Q_INVOKABLE void createGroup(const QString &name, const QString &colour,
+                                 const QVariantList &agentIds = {});
+    Q_INVOKABLE void renameGroup(int groupId, const QString &name);
+    Q_INVOKABLE void setGroupColour(int groupId, const QString &colour);
+    Q_INVOKABLE void setGroupCollapsed(int groupId, bool collapsed);
+    Q_INVOKABLE void deleteGroup(int groupId);
+    Q_INVOKABLE void addAgentToGroup(const QString &agentId, int groupId);
+    Q_INVOKABLE void removeAgentFromGroup(const QString &agentId);
+    Q_INVOKABLE void moveAgentUp(const QString &agentId);
+    Q_INVOKABLE void moveAgentDown(const QString &agentId);
+    Q_INVOKABLE void moveGroupUp(int groupId);
+    Q_INVOKABLE void moveGroupDown(int groupId);
+    Q_INVOKABLE void putLayout(int expectedRevision, const QVariantList &groups,
+                               const QVariantList &ungrouped);
+    Q_INVOKABLE bool canMoveAgentUp(const QString &agentId) const;
+    Q_INVOKABLE bool canMoveAgentDown(const QString &agentId) const;
+    Q_INVOKABLE bool canMoveGroupUp(int groupId) const;
+    Q_INVOKABLE bool canMoveGroupDown(int groupId) const;
     Q_INVOKABLE void clearViewActionError();
     Q_INVOKABLE QVariantList agentLabelIds(const QString &agentId) const;
     Q_INVOKABLE int labelUsageCount(int labelId) const;
@@ -172,6 +198,7 @@ Q_SIGNALS:
     void sessionChanged();
     void runningChanged();
     void stateChanged();
+    void labelsCatalogChanged();
     void viewChanged();
     void filterChanged();
     void agentHiddenSucceeded(const QString &agentId);
@@ -191,9 +218,24 @@ private:
     void onLoaded(const QJsonObject &obj, int fetchSeq = 0);
     void loadTaosAgent();
     void setViewActionError(const QString &text);
-    void patchAgentView(const QString &agentId, const QJsonObject &body,
-                        std::function<void(bool ok)> done = {});
-    void sendQueuedLabels(const QString &agentId);
+    struct ViewWriteOp {
+        QString method;
+        QString path;
+        QJsonObject body;
+        bool isLayout = false;
+        int expectedRevision = 0;
+        bool isLabelPatch = false;
+        QString labelAgentId;
+        bool prepend = false;
+        std::function<void(const Taos::Result &r)> onDone;
+    };
+    void enqueueViewWrite(ViewWriteOp op);
+    void drainViewWriteQueue();
+    void applyViewSnapshot(const QJsonObject &snap);
+    void buildVisibleLayout(QList<QPair<int, QStringList>> &groupsOut, QStringList &ungroupedOut) const;
+    void enqueueLayoutFromLists(int expectedRevision, const QList<QPair<int, QStringList>> &groups,
+                                const QStringList &ungrouped);
+    void patchGroup(int groupId, const QJsonObject &body);
     QString refusalText(const Taos::Error &e, const QString &action) const;
 
     QPointer<Taos::Client> m_client;
@@ -203,18 +245,18 @@ private:
     Taos::JsonListModel *m_model = nullptr;
     AgentProxy *m_proxy;
     QTimer m_poll;
-    bool m_running = false, m_loaded = false, m_hasCompleteList = false, m_loading = false, m_pending = false, m_live = false, m_group = false, m_fallback = false;
+    bool m_running = false, m_loaded = false, m_hasCompleteList = false, m_loading = false, m_pending = false, m_live = false, m_group = false, m_fallback = false, m_incomplete = false, m_viewWriteInFlight = false;
     QString m_errorText, m_errorKind, m_text, m_state, m_device, m_viewActionError;
     QHash<QString, QString> m_busy, m_errors;
-    QHash<QString, bool> m_labelPatchInFlight;
-    QHash<QString, QVariantList> m_queuedLabels, m_wantedLabels;
+    QList<ViewWriteOp> m_viewWriteQueue;
+    QHash<QString, QVariantList> m_wantedLabels;
     QHash<QString, int> m_wantedLabelSeq;
     QHash<int, int> m_labelUsage;
     int m_fetchSeq = 0;
     QVariantMap m_taos;
-    QVariantList m_activity, m_hiddenAgents, m_allLabels;
+    QVariantList m_activity, m_hiddenAgents, m_allLabels, m_groups;
     QString m_activityState, m_activityFor;
-    int m_revision = 0, m_hiddenCount = 0, m_otherOwnersCount = 0, m_labelFilter = 0;
+    int m_revision = 0, m_viewRevision = 0, m_hiddenCount = 0, m_otherOwnersCount = 0, m_labelFilter = 0;
 };
 
 void registerAgentsQmlTypes();

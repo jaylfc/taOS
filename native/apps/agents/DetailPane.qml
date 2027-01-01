@@ -27,9 +27,18 @@ Item {
     readonly property string agentId: (!isTaos && a && a.id) ? a.id : ""
     readonly property string ownName: (!isTaos && a && a.ownName) ? a.ownName : title
     readonly property string handle: (!isTaos && a && a.handle) ? a.handle : ""
+    readonly property string agentColour: (!isTaos && a && a.colour) ? a.colour : ""
+    readonly property int agentGroupId: (!isTaos && a && a.group_id) ? a.group_id : 0
     readonly property var agentLabels: (!isTaos && a && a.labels) ? a.labels : []
     readonly property var agentLabelIds: (!isTaos && a && a.labelIds) ? a.labelIds : []
     readonly property bool canOrganise: !isTaos && pane.present && pane.dir && pane.dir.viewSupported && pane.agentId !== ""
+    readonly property bool filterActive: pane.dir && (pane.dir.filterText !== "" || pane.dir.stateFilter !== "" || pane.dir.deviceFilter !== "" || pane.dir.labelFilter > 0)
+    readonly property bool canReorder: pane.dir && !pane.dir.incomplete && !pane.filterActive && !pane.dir.groupByDevice
+    readonly property string reorderReason: !pane.dir ? ""
+        : pane.dir.incomplete ? qsTr("Waiting for all devices to load")
+        : pane.dir.groupByDevice ? qsTr("Turn off group by device to reorder")
+        : pane.filterActive ? qsTr("Clear search or filter to reorder")
+        : ""
     property string confirming: ""
 
     Shortcut {
@@ -41,11 +50,37 @@ Item {
     OrganiseMenu {
         id: organiseMenu
         anchor: organiseButton
+        canReorder: pane.canReorder
+        reorderReason: pane.reorderReason
+        canMoveUp: { pane.dir.revision; return pane.agentId !== "" && pane.dir.canMoveAgentUp(pane.agentId) }
+        canMoveDown: { pane.dir.revision; return pane.agentId !== "" && pane.dir.canMoveAgentDown(pane.agentId) }
         onRenameRequested: renameSheet.open()
+        onGroupRequested: groupPickerSheet.open()
         onLabelsRequested: labelsSheet.open()
+        onColourRequested: colourSheet.open()
+        onMoveUpRequested: if (pane.agentId !== "") pane.dir.moveAgentUp(pane.agentId)
+        onMoveDownRequested: if (pane.agentId !== "") pane.dir.moveAgentDown(pane.agentId)
         onHideRequested: {
             if (pane.agentId !== "")
                 pane.dir.setAgentHidden(pane.agentId, true)
+        }
+    }
+
+    GroupPickerSheet {
+        id: groupPickerSheet
+        dir: pane.dir
+        agentId: pane.agentId
+        agentTitle: pane.title
+        currentGroupId: pane.agentGroupId
+    }
+
+    ColourSheet {
+        id: colourSheet
+        heading: qsTr("Colour for %1").arg(pane.title)
+        currentColour: pane.agentColour
+        onPicked: (c) => {
+            if (pane.agentId !== "")
+                pane.dir.setAgentColour(pane.agentId, c)
         }
     }
 
@@ -132,6 +167,7 @@ Item {
                         size: pane.narrow ? 60 : 64
                         name: pane.title
                         key: pane.agentName
+                        agentColor: pane.agentColour !== "" ? Look.hue(pane.agentColour) : "transparent"
                         offline: pane.device.reach === "offline"
                     }
                     ColumnLayout {

@@ -38,6 +38,7 @@ C.ItemDelegate {
     }
     contentItem: RowLayout {
         spacing: Look.space3
+        opacity: root.enabled ? 1 : 0.45
         Glyph {
             opacity: root.glyph !== "" || root.on ? 1 : 0
             name: root.glyph !== "" ? root.glyph : "check"
