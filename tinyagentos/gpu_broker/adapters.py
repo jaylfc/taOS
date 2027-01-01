@@ -40,10 +40,14 @@ class StrataCtlAdapter:
         self.spec, self.name = spec, spec.name
         self._token, self._poll_s, self._timeout = token, poll_s, timeout
 
-    async def _call(self, method: str, path: str, body: dict | None = None, ok=(200, 202)) -> httpx.Response:
+    async def _call(self, method: str, path: str, body: dict | None = None, ok=(200, 202),
+                    timeout: float | None = None) -> httpx.Response:
+        # ``timeout`` overrides this call's read limit (tsk-nu7htk point 3): the
+        # claim's unload asks for longer than its own wait_s; other calls keep
+        # the adapter's own limit.
         headers = {"Authorization": f"Bearer {self._token}"} if self._token else {}
         try:
-            async with make_http_client(timeout=self._timeout) as c:
+            async with make_http_client(timeout=timeout if timeout is not None else self._timeout) as c:
                 r = await c.request(method, f"{self.spec.url}{path}", json=body, headers=headers)
         except EngineError:
             raise  # WorkerUnreachable: keep the worker-named error for the broker
@@ -60,11 +64,14 @@ class StrataCtlAdapter:
         return (await self._call("GET", "/engine/ready")).status_code == 200
 
     async def unload(self, *, holder: str, reason: str, max_hold_s: int, eta_s: float | None = None,
-                     wait_s: int = 30) -> dict:
+                     wait_s: int = 30, read_timeout_s: float | None = None) -> dict:
         body = {"holder": holder, "reason": reason, "max_hold_s": int(max_hold_s), "wait_s": wait_s}
         if eta_s is not None:
             body["eta_s"] = int(eta_s)
-        return (await self._call("POST", "/engine/unload", body)).json()
+        # This ONE request's read limit is longer than the wait_s it tells
+        # strata-ctl to wait (tsk-nu7htk point 3), so an unload that ends exactly
+        # in time is not counted failed. Other calls keep their own limit.
+        return (await self._call("POST", "/engine/unload", body, timeout=read_timeout_s)).json()
 
     async def renew(self, *, holder: str, max_hold_s: int | None = None, eta_s: float | None = None) -> dict:
         body: dict = {"holder": holder}

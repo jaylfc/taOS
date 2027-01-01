@@ -829,6 +829,67 @@ hard drain still release their leases at once. The cluster lease renew
 `worker_offline: true` in its response while the holder is not heartbeating, so
 the caller can tell its lease is kept but its worker is not answering.
 
+Admission makes room itself on the controller's own card. A claim on a card whose
+memory is held by an IDLE resident engine taOS can unload (an `exclusive` or
+`default` `gpu_engines` entry with an engine-ctl) unloads that engine through the
+adapter's own unload under a claim-scoped holder, measures the card's free memory
+again, and only then grants the lease - so a holder never has to under-report VRAM
+to get one. The lease names the engine it unloaded in `swap_engine` and the card it
+resolved to in `device`. The hold the unload takes is sized to the lease (ttl plus
+a margin) and every renewal renews it under the same holder, so the engine cannot
+reload into a card a lease still holds; the holder and the adapter name are kept
+on the lease internally, never in a response. A renewal of a lease WITH an engine
+hold confirms the engine's renewal (same holder, bounded) BEFORE the new expiry is
+visible, outside the lease lock, and looks again that the lease, its epoch and the
+record are still the same; a failed confirmation refuses the renewal and leaves the
+expiry as it was (a refusal, not "expired"). A new expiry that lies inside the hold
+already granted needs no engine call. Leases without a hold renew unchanged. The
+renew routes answer such a refusal with 503 and the `expires_at` that still counts:
+try again before it; 409 means the lease is gone. The
+claim that took the engine gives
+it back - after a release, an expiry or a forced release, and on any refusal that
+comes after the unload was sent - by loading it again under its own holder. The
+card stays blocked until the engine reports READY (a bounded poll) AND a device
+report newer than that moment has arrived, so a claim right after the release is
+not granted onto a card whose memory figures are still from before the unload; a
+load that keeps failing keeps the card blocked until the engine's own end of hold
+plus one newer report, and the block always ends when the worker or adapter is
+gone. An engine held by
+a job, or reported held with no holder name, is never touched (the claim is
+refused with the reason); a card held by another lease is refused; an unload that
+runs out of time refuses, leaves no lease behind and gives the engine back. Only
+the controller's own card can have room made: a card on another machine keeps the
+plain VRAM refusal, because the controller cannot unload a remote engine or measure
+a remote card between heartbeats. The cluster lease this uses is
+`/api/cluster/leases/claim`. The `/api/a2a/gpu/claim` endpoint above does not make
+room: it compares the claim with the node's free memory first and refuses it. While
+an engine is on its way back to a card, a new claim on that card waits for it and
+is then refused, even when the last report still shows the memory as free.
+
+A VRAM lease also reserves the card against the GPU queue, not only against other
+claims. The queue's admission asks the cluster manager about a card's lease before
+it starts a job, so a job never runs out of memory beside a lease: a leased card
+reads as busy and the job waits `blocked`, its event naming the lease
+(`card X is reserved for a VRAM claim until <time>`, never a caller name). A release,
+an expiry or a forced release wakes the waiting jobs at once instead of at the next
+poll. The check and the card's lock are taken with no await between, and a claim
+stores its lease under that same lock, so a lease that lands while a job waits for
+the lock is seen and the job waits rather than starting on a leased card. A job
+already running on the card is never stopped: a claim that finds the card busy
+refuses instead. The lease holder and adapter name stay internal; the job only sees
+the wait and the reason.
+
+Two more edges a plain claim must not slip through. A worker that reports one free
+figure for the whole node (no per-card rows) cannot have two plain claims on two
+different cards both pass the memory check: the check ran in the first lock section
+while the lease was stored in a second one, so the aggregate against the stored
+leases is repeated in the same locked section that stores the lease, and the
+overlapping claim is refused at the store. And a claim on a card whose lease has
+expired but whose sweep has not run yet does not silently overwrite the stale
+record: the expired lease is first retired through the same give-back (under the
+lease lock), so its engine is given back and the returning rule decides, never
+skipping the give-back.
+
 Rules that matter when you use it:
 
 - **CHECK before load, always.** It folds the channel's `[GPU CLAIM]`/`[GPU

@@ -68,6 +68,12 @@ class FakeCluster:
     def get_workers(self):
         return list(self.workers.values())
 
+    def lease_for_card_uuid(self, uuid):
+        # ``service._bind_lease_awareness`` wires ``broker.card_lease`` to this
+        # (tsk-4orsmy). These probe tests have no VRAM lease on any card, so the
+        # card is never reserved; None keeps the old admission behaviour.
+        return None
+
 
 class Secrets:
     async def get(self, name, **_kwargs):

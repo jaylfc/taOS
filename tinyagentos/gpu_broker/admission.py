@@ -10,6 +10,7 @@ jobs behind it.
 from __future__ import annotations
 
 import asyncio
+import time
 
 from tinyagentos.gpu_broker.card_source import read_cards
 from tinyagentos.gpu_broker.placement_resolve import PlacementRefused, resolve
@@ -18,6 +19,37 @@ from tinyagentos.gpu_broker.queue_view import standing
 
 class Cancelled(Exception):
     """The job was cancelled while it waited."""
+
+
+def _card_lease(b, d):
+    """The lease on a card, or None (``b.card_lease`` is None when no manager is wired)."""
+    if b.card_lease is None:
+        return None
+    try:
+        return b.card_lease(d.uuid)
+    except Exception:  # noqa: BLE001 - a broken lease lookup never admits or refuses
+        return None
+
+
+def _reserved_until(lease) -> str:
+    """When a lease ends, for the blocked reason (no caller name is shown)."""
+    if lease is None or not getattr(lease, "expires_at", None):
+        return ""
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(lease.expires_at))
+
+
+def _busy(b, res):
+    """(free devices, reason). A card is busy if a job holds its lock or a lease reserves it."""
+    leased = {d.uuid: _card_lease(b, d) for d in res.devices}
+    free = [d for d in res.devices
+            if not b.lock_for(d.uuid).locked() and leased[d.uuid] is None]
+    if free:
+        return free, None
+    for d in res.devices:
+        lease = leased[d.uuid]
+        if lease is not None:
+            return free, f"waiting for {d.name}, reserved until {_reserved_until(lease)}"
+    return free, f"waiting for {', '.join(d.name for d in res.devices)}, in use by another job"
 
 
 def _fixed_card(comfy) -> str | None:
@@ -106,18 +138,28 @@ async def admit(b, job, comfy, checkpoints, fetch_checkpoints=None):
             b.notify_placement_changed()  # jobs ranked below this one re-check what it now waits for
         ahead, me = await standing(b, job_id)
         # a card is ours only if it is free AND no job ranked ahead of us is waiting for it
-        free = [d for d in res.devices if not b.lock_for(d.uuid).locked()]
+        free, lease_reason = _busy(b, res)
         mine = [d for d in free if ahead is not None and d.uuid not in ahead]
         if mine:
             blockers = {d.uuid: b.blockers_for(d, comfy) for d in mine}
             dev = ([d for d in mine if not blockers[d.uuid]] or mine)[0]
             await b.lock_for(dev.uuid).acquire()
+            # Re-check the lease UNDER the card lock: a claim stores its lease
+            # under this same lock, so a lease that appeared since the free-check
+            # means a claim beat us to the card. Release and re-loop; the next
+            # pass re-reads the cards and either takes another free card or waits
+            # (tsk-4orsmy). Never fall through to the grant with the lock released.
+            if _card_lease(b, dev) is not None:
+                b.lock_for(dev.uuid).release()
+                continue
             if not await b.store.claim_job(job_id):  # cancelled between the check and the claim
                 b.lock_for(dev.uuid).release()
                 raise Cancelled
             return dev, blockers[dev.uuid], model
         if free:
             reason = "waiting for a task ahead of it in the line"
+        elif lease_reason:
+            reason = lease_reason
         else:
             reason = f"waiting for {', '.join(d.name for d in res.devices)}, in use by another job"
         if reason != said:

@@ -201,12 +201,33 @@ def resolve_resource(worker, name: str, required_mb: int, leased: set[str],
     return device["id"] if device is not None else name
 
 
+def card_resource_for_uuid(worker, uuid: str) -> str | None:
+    """The worker's leasable card resource id whose uuid is *uuid*, or None.
+
+    The queue knows cards by uuid (a lock key, a probe row); a lease names them
+    by resource id. This is the join the lease-aware admission needs.
+    """
+    views = device_views(worker)
+    for view in views or []:
+        card_uuid = view.get("uuid")
+        if card_uuid and card_uuid.casefold() == (uuid or "").casefold():
+            return view.get("id")
+    return None
+
+
 def vram_refusal(worker, resource: str, required_mb: int, leases, now: float | None = None):
     """``(reason or None, device view or None)`` for a claim of *required_mb*.
 
     *leases* are the worker's active leases. With per-card rows the claim is
     checked against the named card only; without them (older worker) against
     the worker's single figure, as before.
+
+    The device returned is the public view (no internal keys): the sampling time
+    is used here for the held-lease arithmetic but never travels with the device
+    (review 17640: it used to leak into the claim response as ``_sampled_at``).
+    The "with swap" admission is decided by the caller (``cluster/lease_swap.py``
+    on the controller's own card), which re-measures the card after unloading an
+    idle engine; this returns the plain refusal for a card that reads too full.
     """
     now = time.time() if now is None else now
     views = device_views(worker, now)

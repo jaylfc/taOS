@@ -54,6 +54,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from tinyagentos.cluster.gpu_hold import renewal_refusal
 from tinyagentos.text_repair import clean_json
 
 from tinyagentos.agent_token_auth import check_agent_scope
@@ -767,11 +768,12 @@ async def gpu_claim(request: Request, body: ClaimBody):
                     epoch=existing.epoch,
                 )
                 if lease is None:
+                    refused = renewal_refusal(cluster, existing.lease_id, existing.epoch)
                     return JSONResponse(
                         {
                             "status": "denied",
                             **admission,
-                            "reason": f"lease {existing.lease_id} on {resource_id} was replaced or expired; claim again",
+                            "reason": refused["error"] if refused else f"lease {existing.lease_id} on {resource_id} was replaced or expired; claim again",
                         },
                         status_code=409,
                     )
@@ -1054,6 +1056,8 @@ async def gpu_renew(request: Request, body: RenewBody):
         epoch=body.epoch,
     )
     if lease is None:
+        if refused := renewal_refusal(cluster, body.lease_id, body.epoch):
+            return JSONResponse(refused, status_code=503)
         return JSONResponse(
             {"error": "lease not found or expired", "lease_id": body.lease_id},
             status_code=409,

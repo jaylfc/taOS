@@ -15,6 +15,7 @@ from pydantic.types import StrictInt
 from tinyagentos.auth_context import require_admin
 from tinyagentos.cluster.capabilities import potential_capabilities as _potential_capabilities
 from tinyagentos.cluster import identity
+from tinyagentos.cluster.gpu_hold import renewal_refusal
 from tinyagentos.cluster.optimiser import ClusterOptimiser
 from tinyagentos.cluster.pairing_requests import (
     PairingAnnounce,
@@ -1441,6 +1442,8 @@ async def claim_lease(request: Request, body: LeaseClaimRequest):
         caller = body.caller
     
     cluster = request.app.state.cluster_manager
+    # The engine adapters admission swaps on are read from the one start-up
+    # provider the manager holds (tsk-nu7htk round 3); the route sets nothing.
     lease = await cluster.claim_lease(
         resource_id=body.resource_id,
         caller=caller,
@@ -1475,6 +1478,7 @@ async def claim_lease(request: Request, body: LeaseClaimRequest):
         "ttl_seconds": int(body.ttl_seconds),
         "required_vram_mb": lease.required_vram_mb,
         "device": lease.device,  # the card admitted against (None: no per-card report)
+        "swap_engine": lease.swap_engine,  # engine the queue would unload, or None
     }
 
 
@@ -1545,6 +1549,8 @@ async def renew_lease(request: Request, body: LeaseRenewRequest):
     
     lease = await cluster.renew_lease(body.lease_id, ttl_seconds=body.ttl_seconds, epoch=body.epoch)
     if lease is None:
+        if refused := renewal_refusal(cluster, body.lease_id, body.epoch):
+            return JSONResponse(refused, status_code=503)
         return JSONResponse({
             "error": "lease not found or expired",
             "lease_id": body.lease_id,

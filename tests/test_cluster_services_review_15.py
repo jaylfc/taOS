@@ -272,7 +272,7 @@ async def test_10_heartbeat_respects_live_manager_offline_and_draining_yielded(t
     app, _qs, st, b = await _broker_with_svcs(tmp_path, monkeypatch, [_SVC, dict(_SVC, id="svc-c2")])
     try:
         worker_obj = SimpleNamespace(status="offline")
-        app.state.cluster_manager = SimpleNamespace(get_worker=lambda name: worker_obj)
+        app.state.cluster_manager = SimpleNamespace(get_worker=lambda name: worker_obj, lease_for_card_uuid=lambda uuid: None)
 
         # Stale heartbeat claiming online while manager says offline -> stays offline
         await handle_heartbeat_services(app, "w1", "online", [_SVC])

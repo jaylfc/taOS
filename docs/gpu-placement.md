@@ -25,6 +25,12 @@ and how the GPU queue (`TAOS_GPU_QUEUE=on`) orders and shows the work.
   engine's registry `label` and the card names the probe reports).
 - If the allowed card is only busy, the job waits with status `blocked`; the reason is in
   `GET /api/gpu/queue/events?job_id=`.
+- A card under a VRAM lease is busy too: admission never starts a job on a card another worker has
+  leased, so the job waits with `blocked` and the event names the lease (`card X is reserved for a
+  VRAM claim until <time>`). When the lease is released, expires or is force-released the queue is
+  woken and the job is admitted on the first card that is free; a claim never stops a job already
+  running on the card (it refuses instead). The lease is internal: the job only sees the wait and the
+  reason, never the lease holder or adapter.
 - `DELETE /api/images/jobs/{job_id}` (or `DELETE /api/gpu/jobs/{job_id}`) cancels a queued or
   blocked job (the owner or an admin).
 

@@ -479,6 +479,10 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
     task_router = TaskRouter(cluster_manager, http_client)
     cap_checker = CapabilityChecker(hardware_profile, cluster_manager)
     cluster_manager._capabilities = cap_checker  # wire after creation (circular dep)
+    # A claim makes room on the controller's own card through the broker, built on
+    # first use as the queue routes do; the closure reads `app` at call time.
+    from tinyagentos.gpu_broker.service import get_broker as _get_broker
+    cluster_manager._broker_provider = lambda: _get_broker(app)
     # taOSusb Bluetooth pairing (S1) -- the controller side of
     # docs/taosusb-pairing-plan.md. bleak is an optional dependency (see
     # pyproject.toml's `ble` extra): BlePairingManager only imports it lazily

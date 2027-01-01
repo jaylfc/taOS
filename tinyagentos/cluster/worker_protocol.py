@@ -235,3 +235,8 @@ class GpuLease:
     # The card the lease was admitted against, as read at grant time
     # (tsk-3whzhd). None for a worker with no per-card report.
     device: dict | None = None
+    # tsk-nu7htk: the name of the resident engine this claim unloaded to make
+    # room (or None when the claim needed no swap). The claim unloads it through
+    # the adapter under a claim-scoped holder, sized to the lease, and gives it
+    # back after a release, an expiry, a forced release or a post-unload refusal.
+    swap_engine: str | None = None
