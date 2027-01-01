@@ -390,21 +390,21 @@ async def test_config_only_display_name_cannot_borrow_other_agent_last_seen(dire
     caller_cid, _ = await _register_agent(
         app, display_name="Caller Agent", handle="@caller", user_id=member_uid,
     )
+    seen = {"@victim": 1798761600.0, "victim": 1798761600.0}
+    priv, _pub = app.state.agent_registry_keypair
+    reg_tok = mint_registry_token(caller_cid, priv, user_id=member_uid)
+
+    # Phase 1 (un-shielded): member has ONLY display_name="Victim" (no name="victim" row).
     app.state.config.agents = [
         {"id": "m-dn", "name": "harmless", "display_name": "Victim", "owner_user_id": member_uid},
-        {"id": "m-nm", "name": "victim", "owner_user_id": member_uid},
     ]
     app.state.config.archived_agents = []
-    seen = {"@victim": "2027-01-01T00:00:00Z", "victim": "2027-01-01T00:00:00Z"}
-
     with patch("tinyagentos.agent_directory._last_seen", new=AsyncMock(return_value=seen)):
-        # Admin sees handle holder @victim keep its own activity
         r_adm = await directory_client.get("/api/agents/directory")
         assert r_adm.status_code == 200
         adm_by_id = {a["id"]: a for a in r_adm.json()["agents"]}
-        assert adm_by_id[victim_cid]["last_seen"] == "2027-01-01T00:00:00Z"
+        assert adm_by_id[victim_cid]["last_seen"] == 1798761600.0
 
-        # Member's config-only agents ("Victim" display_name and "victim" name) must NOT borrow last_seen
         async with AsyncClient(
             transport=ASGITransport(app=app),
             base_url="http://test",
@@ -415,14 +415,29 @@ async def test_config_only_display_name_cannot_borrow_other_agent_last_seen(dire
         assert r_mem.status_code == 200
         mem_by_id = {a["id"]: a for a in r_mem.json()["agents"]}
         assert mem_by_id["config:m-dn"]["last_seen"] is None
-        assert mem_by_id["config:m-nm"]["last_seen"] is None
 
-        # Agent caller path also must not leak victim's last_seen onto member's config-only rows
-        priv, _pub = app.state.agent_registry_keypair
-        reg_tok = mint_registry_token(caller_cid, priv, user_id=member_uid)
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ag_client:
             r_ag = await ag_client.get("/api/agents/directory", headers={"Authorization": f"Bearer {reg_tok}"})
         assert r_ag.status_code == 200
         ag_by_id = {a["id"]: a for a in r_ag.json()["agents"]}
         assert ag_by_id["config:m-dn"]["last_seen"] is None
-        assert ag_by_id["config:m-nm"]["last_seen"] is None
+
+    # Phase 2 (separate): member has ONLY config name="victim" (no display_name).
+    app.state.config.agents = [
+        {"id": "m-nm", "name": "victim", "owner_user_id": member_uid},
+    ]
+    with patch("tinyagentos.agent_directory._last_seen", new=AsyncMock(return_value=seen)):
+        async with AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://test",
+            cookies={"taos_session": token},
+            headers={"user-agent": "test"},
+        ) as mem_client:
+            r_mem2 = await mem_client.get("/api/agents/directory")
+        assert r_mem2.status_code == 200
+        assert {a["id"]: a for a in r_mem2.json()["agents"]}["config:m-nm"]["last_seen"] is None
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ag_client:
+            r_ag2 = await ag_client.get("/api/agents/directory", headers={"Authorization": f"Bearer {reg_tok}"})
+        assert r_ag2.status_code == 200
+        assert {a["id"]: a for a in r_ag2.json()["agents"]}["config:m-nm"]["last_seen"] is None
