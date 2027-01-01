@@ -38,6 +38,7 @@ from tinyagentos.config import (
 )
 from tinyagentos.llm_gateway.cutover import llm_gateway_live_port, llm_gateway_models_check
 from tinyagentos.notification_recipient import person_of_request
+from tinyagentos.agent_registration import persist_registered_agent
 from tinyagentos.routes import agent_archive, agent_deploy, agent_import
 
 logger = logging.getLogger(__name__)
@@ -192,7 +193,7 @@ def _public_agent(agent: dict) -> dict:
     so a response carrying it lets the reader act as the agent. No UI reads it
     and an import re-mints it, so no caller loses anything.
     """
-    return {k: v for k, v in agent.items() if k != "llm_key"}
+    return {k: v for k, v in agent.items() if k not in ("llm_key", "view_rekey_from")}
 
 
 async def _require_agent_access(
@@ -514,11 +515,12 @@ async def add_agent(request: Request, body: AgentCreate):
             return JSONResponse(err, status_code=400)
 
         try:
-            agent = body.model_dump()
-            agent["name"] = unique_slug
-            agent["display_name"] = display_name
-            config.agents.append(agent)
-            await save_config_locked(config, config.config_path)
+            agent = {**body.model_dump(), "name": unique_slug, "display_name": display_name}
+            reg_err = await persist_registered_agent(request, config, agent, display_name, save_fn=save_config_locked)
+            if reg_err is not None:
+                if scoped_key and idempotency_cache is not None:
+                    idempotency_cache.set(scoped_key, reg_err.status_code, json.loads(reg_err.body))
+                return reg_err
             result = {"status": "created", "name": unique_slug, "display_name": display_name}
             if scoped_key and idempotency_cache is not None:
                 idempotency_cache.set(scoped_key, 200, result)
@@ -1721,13 +1723,10 @@ async def _import_agent_json(request: Request, body: AgentImport):
             return JSONResponse({"error": f"Agent '{name}' already exists"}, status_code=409)
         _reserved_agent_slugs.add(slug)
     try:
-        # Build the persisted agent from the allowlisted model only, then
-        # rewrite name/display_name exactly as the create route does.
-        agent = agent_in.model_dump(exclude_unset=True)
-        agent["name"] = slug
-        agent["display_name"] = name
-        config.agents.append(agent)
-        await save_config_locked(config, config.config_path)
+        agent = {**agent_in.model_dump(exclude_unset=True), "name": slug, "display_name": name}
+        reg_err = await persist_registered_agent(request, config, agent, name, save_fn=save_config_locked)
+        if reg_err is not None:
+            return reg_err
 
         # Restore channel assignments
         channel_store = request.app.state.channels

@@ -38,6 +38,7 @@ from tinyagentos.config import (
 from tinyagentos.kilo_agent.owner_identity import owner_for_user
 from tinyagentos.llm_gateway.cutover import llm_gateway_live_port, llm_gateway_models_check
 from tinyagentos.notification_recipient import person_of_request
+from tinyagentos.agent_registration import persist_registered_agent, remove_failed_import_agent
 from tinyagentos.routes.agent_deploy import safe_unlink as _safe_unlink
 
 logger = logging.getLogger(__name__)
@@ -296,18 +297,15 @@ async def import_hermes_agent(
             )
 
         new_agent = normalize_agent({
-            "name": unique_slug,
-            "display_name": display_name,
-            "host": "",
-            "status": "importing",
-            "model": model,
-            "framework": SUPPORTED_IMPORT_FRAMEWORK,
+            "name": unique_slug, "display_name": display_name, "host": "",
+            "status": "importing", "model": model, "framework": SUPPORTED_IMPORT_FRAMEWORK,
+            "migrated_to_v2_personas": True, **({"import_source_host": source_host} if source_host else {}),
         })
-        new_agent["migrated_to_v2_personas"] = True
-        if source_host:
-            new_agent["import_source_host"] = source_host
-        config.agents.append(new_agent)
-        await save_config_locked(config, config.config_path)
+        reg_err = await persist_registered_agent(
+            request, config, new_agent, display_name, save_fn=save_config_locked,
+            framework=SUPPORTED_IMPORT_FRAMEWORK, cleanup_fn=lambda: _safe_unlink(tmp_path))
+        if reg_err is not None:
+            return reg_err
 
         # --- Grant user-supplied secrets to the agent (same path as deploy) ---
         # deploy_agent reads these via secrets_store.get_agent_secrets(name) and
@@ -374,10 +372,7 @@ async def import_hermes_agent(
                         "dropped_files": dropped_files,
                     }
                     await _notify_failure(request, unique_slug, err_msg)
-                    # Clean up agent record on deploy failure
-                    if agent is not None:
-                        config.agents.remove(agent)
-                        await save_config_locked(config, config.config_path)
+                    await remove_failed_import_agent(request, config, agent, save_fn=save_config_locked)
                     return
 
                 if agent is not None:

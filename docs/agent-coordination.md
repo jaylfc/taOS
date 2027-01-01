@@ -330,9 +330,14 @@ unauthenticated calls receive `401`.
 repeated display name a unique config name (`helper-2`) while the registry slug
 stays `helper`, and another agent may hold the `helper-2` slug, so
 `resolve_agent_owner` maps a config name to the entry's `registry_canonical_id`
-before asking the registry. An entry without one (imported, created without a
-deploy, or deployed while the registry was down) has no registry row of its own,
-so it is admin-only.
+before asking the registry. Newly created (`POST /api/agents`) and imported
+(JSON or Hermes bundle) entries also register in `agent_registry` at birth and
+roll back their registry row if saving `config.yaml` fails; on startup,
+`run_agent_owner_startup` assigns any remaining legacy entry, saves
+`config.yaml`, and only then rekeys `agent_view` and label rows from
+`config:<id>` to the canonical id. An entry still without one (for example,
+created while the registry was down) has no registry row of its own, so it is
+admin-only.
 
 **A person's own agent view is a separate, per-user store.** `GET/PUT/PATCH
 /api/agents/view*` (`tinyagentos/routes/agent_view.py` and
