@@ -10,7 +10,8 @@ add_library(taosdock_agents STATIC
     ${_qt}/jsonmodel.cpp ${_qt}/livequery.cpp ${_qt}/machines.cpp
     ${_qt}/client.h ${_qt}/eventstream.h ${_qt}/session.h ${_qt}/desktopsession.h ${_qt}/jsonmodel.h ${_qt}/livequery.h
     ${_qt}/machines.h ${_qt}/error.h
-    ${TAOS_DOCK_NATIVE_DIR}/apps/agents/src/agentdirectory.cpp ${TAOS_DOCK_NATIVE_DIR}/apps/agents/src/agentdirectory.h)
+    ${TAOS_DOCK_NATIVE_DIR}/apps/agents/src/agentdirectory.cpp ${TAOS_DOCK_NATIVE_DIR}/apps/agents/src/agentdirectory.h
+    ${TAOS_DOCK_NATIVE_DIR}/apps/agents/src/agentview.cpp)
 target_include_directories(taosdock_agents PUBLIC ${TAOS_DOCK_NATIVE_DIR}/qt ${TAOS_DOCK_NATIVE_DIR}/apps/agents/src)
 target_compile_definitions(taosdock_agents PUBLIC TAOSQT_BUILD)
 target_link_libraries(taosdock_agents PUBLIC Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml taos_client_ffi)
