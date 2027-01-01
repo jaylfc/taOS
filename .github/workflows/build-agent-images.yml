@@ -247,7 +247,9 @@ jobs:
           apt-get install -y -qq --no-install-recommends \
             curl ca-certificates gnupg file git \
             python3 python3-pip python3-venv python3-dev \
-            build-essential wget trash-cli
+            build-essential wget trash-cli tmux
+
+          tmux -V
 
           # Node 24.x via NodeSource (Debian 13 default is older; upstream
           # OpenClaw 2026.x requires Node >=24.16 <25 -- its preinstall script
