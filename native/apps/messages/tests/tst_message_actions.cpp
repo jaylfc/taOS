@@ -408,6 +408,46 @@ private Q_SLOTS:
         m_engine->cancelEdit();
     }
 
+    void pinned_badge_keeps_row_height_outside_viewport()
+    {
+        open(false);
+        const int otherRow = findOtherRow();
+        QVERIFY(otherRow >= 0);
+        const QString otherId = m_engine->messageModel()->msgs()[otherRow].id;
+        m_engine->togglePin(otherId);
+        QVERIFY(waitFor([&] { return m_engine->messageModel()->isPinned(otherId); }));
+
+        QQuickItem *view = findItem(m_win->contentItem(), [](QQuickItem *i) {
+            return i->objectName() == u"transcript"_s && i->isVisible();
+        });
+        QVERIFY(view);
+        const qreal originY = view->property("originY").toReal();
+        view->setProperty("contentY", originY);
+        QTest::qWait(120);
+
+        QQuickItem *badge = findItem(view, [](QQuickItem *i) {
+            return i->objectName() == u"pinnedBadge"_s && i->isVisible();
+        });
+        QVERIFY(badge);
+        QQuickItem *row = badge->parentItem();
+        while (row && row->objectName() != u"messageRow"_s)
+            row = row->parentItem();
+        QVERIFY(row);
+
+        const qreal pinTop = badge->property("pinTop").toReal();
+        const qreal rowHInside = row->height();
+        QCOMPARE(badge->opacity(), 1.0);
+
+        // Scroll past the badge's top while keeping the row instantiated in the ListView.
+        view->setProperty("contentY", pinTop + 4.0);
+        QTest::qWait(120);
+
+        QCOMPARE(badge->opacity(), 0.0);
+        QVERIFY2(qAbs(row->height() - rowHInside) < 0.5,
+                 qPrintable(QString(u"row height jumped from %1 to %2"_s)
+                                .arg(rowHInside).arg(row->height())));
+    }
+
     void capture_s2_shots()
     {
         const QString outDir = qEnvironmentVariable("S2_SHOTS_DIR");

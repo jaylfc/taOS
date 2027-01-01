@@ -376,7 +376,7 @@ Item {
                         objectName: "pinnedBadge"
                         readonly property real pinTop: root.y + rowContainer.y + rowBody.y + statusBlock.y + y
                         visible: root.model.pinned && !root.deleted
-                                 && (!root.listView || (pinTop >= root.viewTop && pinTop + implicitHeight <= root.viewBottom))
+                        opacity: (!root.listView || (pinTop >= root.viewTop && pinTop + implicitHeight <= root.viewBottom)) ? 1 : 0
                         x: root.own ? parent.width - implicitWidth : 0
                         spacing: 4
                         MIcon { name: "pin"; size: 12; color: Look.textTertiary; anchors.verticalCenter: parent.verticalCenter }
