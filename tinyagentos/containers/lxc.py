@@ -13,6 +13,7 @@ import subprocess
 
 from . import SNAPSHOT_TIMEOUT_S
 from .backend import ContainerBackend, ContainerInfo, PtyHandle, _parse_memory
+from .bind_mounts import apply_mounts, normalise_mount
 
 logger = logging.getLogger(__name__)
 
@@ -224,7 +225,7 @@ class LXCBackend(ContainerBackend):
         image: str = "images:debian/bookworm",
         memory_limit: str | None = None,
         cpu_limit: int | None = None,
-        mounts: list[tuple[str, str]] | None = None,
+        mounts: list[tuple[str, str] | tuple[str, str, bool]] | None = None,
         env: dict[str, str] | None = None,
         host_uid: int | None = None,
         root_size_gib: int | None = None,
@@ -303,14 +304,10 @@ class LXCBackend(ContainerBackend):
             if dcode != 0:
                 logger.error(f"incus device add {device_name} failed: {dout}")
 
-        for idx, (host_path, container_path) in enumerate(mounts or []):
-            device_name = f"taos-mount-{idx}"
-            mcode, mout = await _run([
-                "incus", "config", "device", "add", name, device_name, "disk",
-                f"source={host_path}", f"path={container_path}",
-            ])
-            if mcode != 0:
-                logger.error(f"incus mount {host_path}->{container_path} failed: {mout}")
+        # Use shared mount handling (validates readonly mounts, applies shift/idmap)
+        mount_error = await apply_mounts(name, mounts, host_uid, _run)
+        if mount_error is not None:
+            return mount_error
 
         for key, value in (env or {}).items():
             ecode, eout = await _run([

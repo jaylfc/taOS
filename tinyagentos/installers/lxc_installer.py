@@ -197,6 +197,8 @@ class LXCInstaller(AppInstaller):
         restore_tarball: str | None = None,
         target_remote: str | None = None,
         gpu_pci_addresses: list[str] | None = None,
+        host_mounts: dict[str, str] | None = None,
+        host_uid: int | None = None,
     ) -> dict:
         """Install app_id into a new LXC container.
 
@@ -218,6 +220,13 @@ class LXCInstaller(AppInstaller):
             - ui_port: container port for UI (used for proxy)
             - ui_path: UI path for proxy
             - state_paths: list of container paths to create for state
+            - mounts: list of mount declarations with name, path, readonly
+            - host_mounts:
+              Per-install mapping of mount name to host path. Required when the
+              manifest declares mounts.
+            - host_uid:
+              Host UID for id mapping so non-root container services can read
+              host-owned files.
         admin_password:
             Password for the initial service admin account. Required for Gitea
             installs unless restore_tarball is set.
@@ -317,6 +326,30 @@ class LXCInstaller(AppInstaller):
         ui_port = install_config.get("ui_port")
         ui_path = install_config.get("ui_path", "/")
         state_paths = install_config.get("state_paths", [])
+        manifest_mounts = install_config.get("mounts", [])
+        # Use explicit host_mounts parameter; fall back to install_config only if not provided.
+        if host_mounts is None:
+            host_mounts = install_config.get("host_mounts")
+
+        # Resolve manifest mounts to (host_path, container_path, readonly) tuples.
+        # Each manifest mount has {name, path, readonly?}. Host paths come from host_mounts[name].
+        resolved_mounts = []
+        for idx, m in enumerate(manifest_mounts):
+            name = m.get("name")
+            container_path = m.get("path")
+            readonly = bool(m.get("readonly", False))
+            if not name:
+                return {"success": False, "error": f"mount {idx}: missing 'name'"}
+            if not container_path:
+                return {"success": False, "error": f"mount {idx}: missing 'path'"}
+            if host_mounts is None or name not in host_mounts:
+                return {"success": False, "error": f"mount {idx}: no host path for mount '{name}' (provide host_mounts)"}
+            host_path = host_mounts[name]
+            if not host_path:
+                return {"success": False, "error": f"mount {idx}: empty host path for mount '{name}'"}
+            if readonly and not host_path:
+                return {"success": False, "error": f"mount {idx}: host path is required for readonly mount '{name}'"}
+            resolved_mounts.append((host_path, container_path, readonly))
 
         # If GPU is requested, validate nvidia-container-toolkit and driver
         if gpu_pci_addresses:
@@ -337,6 +370,8 @@ class LXCInstaller(AppInstaller):
             image=image,
             memory_limit=memory_limit,
             cpu_limit=cpu_limit,
+            mounts=resolved_mounts,
+            host_uid=host_uid,
             devices=gpu_devices,
         )
         if not result.get("success"):

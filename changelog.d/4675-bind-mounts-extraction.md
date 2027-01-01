@@ -1,0 +1,2 @@
+### Changed
+- Container bind mounts: the readonly / idmap-shift disk-device wiring that `create_container` used inline now lives in `tinyagentos/containers/bind_mounts.py` (`apply_mounts`), and the readonly-mount tests moved from `tests/test_containers.py` to `tests/test_container_mounts.py`. Behaviour is unchanged (same Incus `readonly=true` / `shift=true` device args, same refusal when a readonly mount has no host path); this is a refactor that keeps `containers/__init__.py` and `test_containers.py` at their pre-feature sizes (#4675).
