@@ -190,6 +190,8 @@ public:
     Q_INVOKABLE void moveGroupDown(int groupId);
     Q_INVOKABLE void putLayout(int expectedRevision, const QVariantList &groups,
                                const QVariantList &ungrouped);
+    Q_INVOKABLE QVariantMap dropTargetForFlatRow(int flatRow, bool lowerHalf, bool draggingGroup) const;
+    Q_INVOKABLE bool flatModelContainsKey(const QString &rowKey) const;
     Q_INVOKABLE void beginDrag();
     Q_INVOKABLE void cancelDrag();
     Q_INVOKABLE void dropAgentAt(const QString &agentId, int targetGroupId, int targetIndexInGroup);
@@ -266,7 +268,11 @@ private:
     void clearWantedLayout();
     void buildVisibleLayout(QList<QPair<int, QStringList>> &groupsOut, QStringList &ungroupedOut) const;
     void enqueueLayoutFromLists(int expectedRevision, const QList<QPair<int, QStringList>> &groups,
-                                const QStringList &ungrouped);
+                                const QStringList &ungrouped,
+                                bool recordUndo = false, bool isUndo = false,
+                                const QString &undoLabel = QString(),
+                                const QList<QPair<int, QStringList>> &undoGroups = {},
+                                const QStringList &undoUngrouped = {});
     void patchGroup(int groupId, const QJsonObject &body);
     QString refusalText(const Taos::Error &e, const QString &action) const;
 

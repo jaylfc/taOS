@@ -27,6 +27,7 @@ ListView {
     property string menuGroupColour: ""
     // Drag-and-drop state (mouse move > 6px on desktop; press-and-hold then move on phone).
     property string dragKind: ""          // "" | "agent" | "group"
+    property string dragRowKey: ""
     property string dragAgentId: ""
     property string dragAgentName: ""
     property int dragGroupId: 0
@@ -36,10 +37,12 @@ ListView {
     property int dropTargetIndex: 0       // index inside group (or group index when dragKind === "group")
     property bool dropOnHeading: false    // true when hovering directly over a group heading
     property real dropLineY: -10          // list-viewport Y coordinate for dragDropLine
+    property string heldRowKey: ""        // raised highlight on touch hold (before release or move)
     signal chosen(string name)
 
     function clearLocalDrag() {
         dragKind = ""
+        dragRowKey = ""
         dragAgentId = ""
         dragAgentName = ""
         dragGroupId = 0
@@ -48,24 +51,31 @@ ListView {
         dropTargetIndex = 0
         dropOnHeading = false
         dropLineY = -10
+        heldRowKey = ""
     }
     function startAgentDrag(agentId, agentName, label) {
         if (!canReorder || !agentId || agentName === "taos-agent") return false
         dragKind = "agent"
+        dragRowKey = "agent:" + agentName
         dragAgentId = agentId
         dragAgentName = agentName
         dragGroupId = 0
         dragLabel = label || agentName
+        heldRowKey = ""
+        forceActiveFocus()
         dir.beginDrag()
         return true
     }
     function startGroupDrag(groupId, label) {
         if (!canReorder || groupId <= 0) return false
         dragKind = "group"
+        dragRowKey = "group:" + groupId
         dragAgentId = ""
         dragAgentName = ""
         dragGroupId = groupId
         dragLabel = label || ""
+        heldRowKey = ""
+        forceActiveFocus()
         dir.beginDrag()
         return true
     }
@@ -74,113 +84,51 @@ ListView {
         clearLocalDrag()
         dir.cancelDrag()
     }
+    // #1 + #11: compute target purely from C++ flatModel (never visible delegates only).
     function updateDropAtY(viewY) {
         if (dragKind === "") return
         dragPointerY = viewY
-        const docY = viewY + list.contentY
-        let targetGid = -1
-        let targetIdx = 0
-        let onHead = false
-        let lineY = -10
-        let seenGroupIdx = 0
-        let curGroupId = 0
-        let curMemberIdx = 0
-        let lastRowBottom = -1
-        let firstNonTaosY = -1
-        const n = list.count
-        const m = list.dir.flatModel
-        for (let i = 0; i < n; i++) {
-            const item = list.itemAtIndex(i)
-            if (!item || !item.visible || item.height <= 0) continue
-            const iy = item.y
-            const ih = item.height
-            const mid = iy + ih * 0.5
-            const rowKey = item.rowKey || ""
-            const rowKind = item.rowKind || ""
-            const gid = item.groupId || 0
-            // Never allow dropping above taOS Agent.
-            if (rowKey === "taos-agent") {
-                lastRowBottom = iy + ih
-                continue
-            }
-            if (firstNonTaosY < 0) firstNonTaosY = iy
-            if (dragKind === "group") {
-                if (rowKind === "group") {
-                    if (docY < mid) {
-                        targetGid = gid
-                        targetIdx = seenGroupIdx
-                        lineY = iy - list.contentY
-                        break
-                    }
-                    seenGroupIdx++
-                    targetIdx = seenGroupIdx
-                    lineY = iy + ih - list.contentY
-                } else if (rowKind === "not-grouped") {
-                    break
-                }
-                lastRowBottom = iy + ih
-                continue
-            }
-            // dragKind === "agent"
-            if (rowKind === "group") {
-                if (docY >= iy && docY <= iy + ih) {
-                    targetGid = gid
-                    targetIdx = 0
-                    onHead = true
-                    lineY = -10
-                    break
-                }
-                curGroupId = gid
-                curMemberIdx = 0
-                if (docY < iy && targetGid < 0) {
-                    targetGid = gid
-                    targetIdx = 0
-                    lineY = iy - list.contentY
-                    break
-                }
-                targetGid = gid
-                targetIdx = 0
-                lineY = iy + ih - list.contentY
-            } else if (rowKind === "not-grouped") {
-                if (docY >= iy && docY <= iy + ih) {
-                    targetGid = 0
-                    targetIdx = 0
-                    onHead = true
-                    lineY = -10
-                    break
-                }
-                curGroupId = 0
-                curMemberIdx = 0
-                targetGid = 0
-                targetIdx = 0
-                lineY = iy + ih - list.contentY
-            } else if (rowKind === "agent") {
-                if (docY < mid) {
-                    targetGid = curGroupId
-                    targetIdx = curMemberIdx
-                    lineY = iy - list.contentY
-                    break
-                }
-                curMemberIdx++
-                targetGid = curGroupId
-                targetIdx = curMemberIdx
-                lineY = iy + ih - list.contentY
-            }
-            lastRowBottom = iy + ih
+        const docY = Math.max(0, viewY + list.contentY)
+        let idx = list.indexAt(Math.max(1, list.width * 0.5), docY)
+        let lowerHalf = false
+        if (idx < 0) {
+            if (list.count === 0) return
+            idx = docY > list.contentY ? list.count - 1 : 0
+            lowerHalf = docY > list.contentY
+        } else {
+            const it = list.itemAtIndex(idx)
+            if (it && it.height > 0)
+                lowerHalf = (docY >= it.y + it.height * 0.5)
         }
-        if (dragKind === "group" && seenGroupIdx === 0) {
-            targetGid = -1
-            lineY = -10
-        }
-        if (dragKind === "agent" && targetGid < 0 && firstNonTaosY >= 0) {
-            targetGid = 0
-            targetIdx = 0
-            lineY = firstNonTaosY - list.contentY
-        }
-        dropTargetGroupId = targetGid
-        dropTargetIndex = targetIdx
+        const info = dir.dropTargetForFlatRow(idx, lowerHalf, dragKind === "group")
+        const tGid = info.targetGroupId
+        const tIdx = info.targetIndex
+        const onHead = !!info.onHeader
+        const afterRow = info.lineAfterRow
+        dropTargetGroupId = tGid
+        dropTargetIndex = tIdx
         dropOnHeading = onHead
-        dropLineY = onHead ? -10 : Math.max(0, Math.min(list.height - 2, lineY))
+        if (onHead || tGid < 0) {
+            dropLineY = -10
+            return
+        }
+        let lineY = 0
+        if (afterRow >= 0) {
+            const aIt = list.itemAtIndex(afterRow)
+            if (aIt) {
+                lineY = aIt.y + aIt.height - list.contentY
+            } else {
+                const nIt = list.itemAtIndex(afterRow + 1)
+                if (nIt)
+                    lineY = nIt.y - list.contentY
+                else
+                    lineY = Math.max(0, list.height - 2)
+            }
+        } else {
+            const fIt = list.itemAtIndex(0)
+            lineY = fIt ? fIt.y - list.contentY : 0
+        }
+        dropLineY = Math.max(0, Math.min(list.height - 2, lineY))
     }
     function commitDrop() {
         const k = dragKind
@@ -195,6 +143,62 @@ ListView {
             dir.dropGroupAt(gid, tIdx)
         else
             dir.cancelDrag()
+    }
+
+    onCanReorderChanged: if (!canReorder && (dragKind !== "" || dir.dragging)) cancelActiveDrag()
+    onVisibleChanged: if (!visible && (dragKind !== "" || dir.dragging)) cancelActiveDrag()
+    Connections {
+        target: list.Window.window
+        ignoreUnknownSignals: true
+        function onActiveChanged() {
+            if (list.Window.window && !list.Window.window.active && (list.dragKind !== "" || list.dir.dragging))
+                list.cancelActiveDrag()
+        }
+    }
+    Connections {
+        target: list.dir
+        function onStateChanged() {
+            if (list.dragKind !== "" && list.dragRowKey !== "" && !list.dir.flatModelContainsKey(list.dragRowKey))
+                list.cancelActiveDrag()
+        }
+    }
+
+    // #2: edge auto-scroll timer active while dragging near top/bottom 48px.
+    Timer {
+        id: edgeScrollTimer
+        interval: 16
+        repeat: true
+        running: list.dragKind !== ""
+        onTriggered: {
+            const edge = 48
+            const maxY = Math.max(0, list.contentHeight - list.height)
+            if (maxY <= 0) return
+            let delta = 0
+            if (list.dragPointerY < edge)
+                delta = -Math.max(2, Math.round((edge - list.dragPointerY) * 0.35))
+            else if (list.dragPointerY > list.height - edge)
+                delta = Math.max(2, Math.round((list.dragPointerY - (list.height - edge)) * 0.35))
+            if (delta !== 0) {
+                const nextY = Math.max(0, Math.min(maxY, list.contentY + delta))
+                if (nextY !== list.contentY) {
+                    list.contentY = nextY
+                    list.updateDropAtY(list.dragPointerY)
+                }
+            }
+        }
+    }
+
+    // #2: allow wheel scrolling during active drag and refresh drop target.
+    WheelHandler {
+        enabled: list.dragKind !== ""
+        onWheel: (event) => {
+            const maxY = Math.max(0, list.contentHeight - list.height)
+            if (maxY > 0) {
+                list.contentY = Math.max(0, Math.min(maxY, list.contentY - event.angleDelta.y * 0.5))
+                list.updateDropAtY(list.dragPointerY)
+            }
+            event.accepted = true
+        }
     }
 
     function setClosed(device, on) {
@@ -327,18 +331,17 @@ ListView {
         onSectionChanged: sync()
         onClicked: list.setClosed(section, !open)
     }
-    add: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Look.base } }
     move: Transition {
         NumberAnimation { properties: "y"; duration: Look.base; easing.type: Look.ease }
-        NumberAnimation { property: "opacity"; to: 1; duration: Look.fast }
+        NumberAnimation { property: "opacity"; to: 1; duration: 0 }
     }
     moveDisplaced: Transition {
         NumberAnimation { properties: "y"; duration: Look.base; easing.type: Look.ease }
-        NumberAnimation { property: "opacity"; to: 1; duration: Look.fast }
+        NumberAnimation { property: "opacity"; to: 1; duration: 0 }
     }
     displaced: Transition {
         NumberAnimation { properties: "y"; duration: Look.base; easing.type: Look.ease }
-        NumberAnimation { property: "opacity"; to: 1; duration: Look.fast }
+        NumberAnimation { property: "opacity"; to: 1; duration: 0 }
     }
 
     delegate: Item {
@@ -449,55 +452,72 @@ ListView {
                     acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                     onTapped: if (cell.isCustomGroup) list.openGroupMenu(cell.groupId, cell.groupName, cell.groupColour, gMore)
                 }
-                MouseArea {
-                    id: groupDragArea
-                    z: 10
-                    anchors.fill: parent
+                // #3+#4+#5: device-aware drag/hold (mouse drags on move > 6px; touch scrolls on swipe, holds to lift -> menu or drag).
+                DragHandler {
+                    id: groupMouseDrag
+                    target: null
                     enabled: cell.isCustomGroup && list.canReorder
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                     acceptedButtons: Qt.LeftButton
-                    preventStealing: moved || (held && Look.isCompact(list.Window.width))
-                    pressAndHoldInterval: 500
-                    property bool moved: false
-                    property bool held: false
-                    property real startX: 0
-                    property real startY: 0
-                    onPressed: (mouse) => {
-                        moved = false
-                        held = false
-                        startX = mouse.x
-                        startY = mouse.y
-                    }
-                    onPressAndHold: {
-                        held = true
-                    }
-                    onPositionChanged: (mouse) => {
-                        const phone = Look.isCompact(list.Window.width)
-                        const dx = Math.abs(mouse.x - startX)
-                        const dy = Math.abs(mouse.y - startY)
-                        if (!moved && (dx > 6 || dy > 6) && (!phone || held)) {
-                            moved = true
+                    dragThreshold: 6
+                    onActiveChanged: {
+                        if (active) {
                             list.startGroupDrag(cell.groupId, cell.groupName)
+                            const pt = mapToItem(list, centroid.position.x, centroid.position.y)
+                            list.updateDropAtY(pt.y)
+                        } else if (list.dragKind === "group") {
+                            list.commitDrop()
                         }
-                        if (moved && list.dragKind === "group") {
-                            const pt = mapToItem(list, mouse.x, mouse.y)
+                    }
+                    onCentroidChanged: {
+                        if (active && list.dragKind === "group") {
+                            const pt = mapToItem(list, centroid.position.x, centroid.position.y)
                             list.updateDropAtY(pt.y)
                         }
                     }
-                    onReleased: {
-                        if (moved && list.dragKind === "group") {
-                            list.commitDrop()
-                        } else if (held && Look.isCompact(list.Window.width)) {
-                            list.openGroupMenu(cell.groupId, cell.groupName, cell.groupColour, gMore)
-                        } else if (!moved) {
-                            gToggle.clicked()
-                        }
-                        moved = false
-                        held = false
+                }
+                TapHandler {
+                    id: groupTouchHold
+                    enabled: cell.isCustomGroup
+                    acceptedDevices: PointerDevice.TouchScreen | PointerDevice.Stylus
+                    longPressThreshold: 0.4
+                    onLongPressed: {
+                        if (list.canReorder)
+                            list.heldRowKey = cell.rowKey
                     }
-                    onCanceled: {
-                        if (moved) list.cancelActiveDrag()
-                        moved = false
-                        held = false
+                    onPressedChanged: {
+                        if (!pressed && list.heldRowKey === cell.rowKey && list.dragKind === "") {
+                            if (point.position.x !== 0 || point.position.y !== 0) {
+                                const dx = Math.abs(point.position.x - point.pressPosition.x)
+                                const dy = Math.abs(point.position.y - point.pressPosition.y)
+                                if (dx < 6 && dy < 6) {
+                                    list.heldRowKey = ""
+                                    list.openGroupMenu(cell.groupId, cell.groupName, cell.groupColour, gMore)
+                                }
+                            }
+                        }
+                    }
+                }
+                DragHandler {
+                    id: groupTouchDrag
+                    target: null
+                    enabled: cell.isCustomGroup && list.canReorder
+                    acceptedDevices: PointerDevice.TouchScreen | PointerDevice.Stylus
+                    dragThreshold: 6
+                    onActiveChanged: {
+                        if (active && list.heldRowKey === cell.rowKey) {
+                            list.startGroupDrag(cell.groupId, cell.groupName)
+                            const pt = mapToItem(list, centroid.position.x, centroid.position.y)
+                            list.updateDropAtY(pt.y)
+                        } else if (!active && list.dragKind === "group") {
+                            list.commitDrop()
+                        }
+                    }
+                    onCentroidChanged: {
+                        if (active && list.dragKind === "group") {
+                            const pt = mapToItem(list, centroid.position.x, centroid.position.y)
+                            list.updateDropAtY(pt.y)
+                        }
                     }
                 }
             }
@@ -532,7 +552,7 @@ ListView {
             deviceReach: cell.deviceReach
             agentLabels: cell.labels || []
             selected: list.selected === cell.name
-            onClicked: { list.currentIndex = cell.index; list.chosen(cell.name) }
+            onClicked: { if (list.heldRowKey === "" && list.dragKind === "") { list.currentIndex = cell.index; list.chosen(cell.name) } }
             onPressAndHold: list.openMenu(cell.name, line, Qt.point(pressX, pressY))
             Keys.onMenuPressed: list.openMenu(cell.name, line, null)
             Keys.onPressed: (e) => {
@@ -543,63 +563,85 @@ ListView {
                 acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                 onTapped: (point) => list.openMenu(cell.name, line, point.position)
             }
-            MouseArea {
-                id: agentDragArea
-                objectName: "dragArea_" + cell.name
-                z: 10
+            // #3+#4+#5+#9: device-aware drag/hold (mouse drags on move > 6px; mouse hold does nothing; touch swipes scroll natively; touch hold lifts then menu/drag).
+            Rectangle {
                 anchors.fill: parent
+                radius: Look.radiusRow
+                visible: list.heldRowKey === cell.rowKey
+                color: "transparent"
+                border.width: 2
+                border.color: Look.accent
+                z: 5
+            }
+            DragHandler {
+                id: agentMouseDrag
+                target: null
                 enabled: cell.name !== "taos-agent" && cell.id !== "" && list.canReorder
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                 acceptedButtons: Qt.LeftButton
-                preventStealing: moved || (held && Look.isCompact(list.Window.width))
-                pressAndHoldInterval: 500
-                property bool moved: false
-                property bool held: false
-                property real startX: 0
-                property real startY: 0
-                onPressed: (mouse) => {
-                    moved = false
-                    held = false
-                    startX = mouse.x
-                    startY = mouse.y
-                }
-                onPressAndHold: (mouse) => {
-                    if (!Look.isCompact(list.Window.width)) {
-                        held = false
-                        moved = true
-                        list.openMenu(cell.name, line, Qt.point(mouse.x, mouse.y))
-                    } else {
-                        held = true
-                    }
-                }
-                onPositionChanged: (mouse) => {
-                    const phone = Look.isCompact(list.Window.width)
-                    const dx = Math.abs(mouse.x - startX)
-                    const dy = Math.abs(mouse.y - startY)
-                    if (!moved && (dx > 6 || dy > 6) && (!phone || held)) {
-                        moved = true
+                dragThreshold: 6
+                onActiveChanged: {
+                    if (active) {
                         list.startAgentDrag(cell.id, cell.name, cell.title)
+                        const pt = mapToItem(list, centroid.position.x, centroid.position.y)
+                        list.updateDropAtY(pt.y)
+                    } else if (list.dragKind === "agent") {
+                        list.commitDrop()
                     }
-                    if (moved && list.dragKind === "agent") {
-                        const pt = mapToItem(list, mouse.x, mouse.y)
+                }
+                onCentroidChanged: {
+                    if (active && list.dragKind === "agent") {
+                        const pt = mapToItem(list, centroid.position.x, centroid.position.y)
                         list.updateDropAtY(pt.y)
                     }
                 }
-                onReleased: (mouse) => {
-                    if (moved && list.dragKind === "agent") {
-                        list.commitDrop()
-                    } else if (held) {
-                        list.openMenu(cell.name, line, Qt.point(mouse.x, mouse.y))
-                    } else if (!moved) {
-                        list.currentIndex = cell.index
-                        list.chosen(cell.name)
-                    }
-                    moved = false
-                    held = false
+            }
+            TapHandler {
+                id: agentTouchHold
+                enabled: cell.name !== "taos-agent" && cell.id !== ""
+                acceptedDevices: PointerDevice.TouchScreen | PointerDevice.Stylus
+                gesturePolicy: TapHandler.ReleaseWithinBounds
+                longPressThreshold: 0.4
+                onLongPressed: {
+                    if (list.canReorder)
+                        list.heldRowKey = cell.rowKey
+                    else
+                        list.openMenu(cell.name, line, null)
                 }
-                onCanceled: {
-                    if (moved) list.cancelActiveDrag()
-                    moved = false
-                    held = false
+                onPressedChanged: {
+                    if (!pressed && list.heldRowKey === cell.rowKey && list.dragKind === "") {
+                        if (point.position.x !== 0 || point.position.y !== 0) {
+                            const dx = Math.abs(point.position.x - point.pressPosition.x)
+                            const dy = Math.abs(point.position.y - point.pressPosition.y)
+                            if (dx < 6 && dy < 6) {
+                                list.heldRowKey = ""
+                                list.openMenu(cell.name, line, null)
+                            }
+                        }
+                    }
+                }
+            }
+            DragHandler {
+                id: agentTouchDrag
+                target: null
+                enabled: cell.name !== "taos-agent" && cell.id !== "" && list.canReorder
+                acceptedDevices: PointerDevice.TouchScreen | PointerDevice.Stylus
+                dragThreshold: 6
+                onActiveChanged: {
+                    if (active && list.heldRowKey === cell.rowKey) {
+                        if (menu.visible) menu.close()
+                        list.startAgentDrag(cell.id, cell.name, cell.title)
+                        const pt = mapToItem(list, centroid.position.x, centroid.position.y)
+                        list.updateDropAtY(pt.y)
+                    } else if (!active && list.dragKind === "agent") {
+                        list.commitDrop()
+                    }
+                }
+                onCentroidChanged: {
+                    if (active && list.dragKind === "agent") {
+                        const pt = mapToItem(list, centroid.position.x, centroid.position.y)
+                        list.updateDropAtY(pt.y)
+                    }
                 }
             }
         }

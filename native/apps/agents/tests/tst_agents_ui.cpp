@@ -189,8 +189,9 @@ private Q_SLOTS:
 
         std::unique_ptr<QPointingDevice> finger(QTest::createTouchDevice());
         QTest::touchEvent(m_win, finger.get()).press(0, at, m_win);
-        QVERIFY(opened());
+        QTest::qWait(500); // touch hold lifts the row; release opens menu, move drags
         QTest::touchEvent(m_win, finger.get()).release(0, at, m_win);
+        QVERIFY(opened());
         QTest::qWait(150);
         QVERIFY(menu->property("opened").toBool());
         QCOMPARE(m_win->property("selected").toString(), QString()); // the hold is no press

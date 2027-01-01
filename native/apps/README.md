@@ -61,4 +61,8 @@ The native Messages app (`messages`, `taos-messages`) provides message actions v
 
 ## Agents
 
+The native Agents app (`agents`, `taos-agents`) lets you drag agents and groups to reorder them (mouse move with left button on desktop; press-and-hold then move with a finger on touch devices, while quick swipes scroll). Dropping shows a 6-second Undo bar in the sidebar; Undo reverts only the last drag if no newer change replaced it.
+
+## Agents
+
 The native Agents app (`agents`, `taos-agents`) reads the unified agent list via `agents.directory` (`GET /api/agents/directory`), showing both deployed and outside agents, refreshing on `agents.status.changed` and `agents.view.changed` events plus polling. On older controllers returning 404 it falls back to `agents.list`; 401 and 503 errors are shown directly, and `incomplete` answers keep the last complete list. Outside agents have no lifecycle buttons. Under the Organise menu (hidden on older 404 controllers), you can rename how an agent is shown (`F2` or Rename), attach/create/delete coloured labels and filter by label, and hide agents into the collapsible `Hidden (n)` footer where you can show them again.

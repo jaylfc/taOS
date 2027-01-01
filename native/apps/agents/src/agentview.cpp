@@ -177,7 +177,9 @@ void AgentDirectory::drainViewWriteQueue()
                                 queued.expectedRevision = newRev;
                         }
                     }
-                    if (op.isLayout && op.recordUndo) {
+                    if (m_dragging && newRev == m_dragBaseRevision + 1)
+                        m_dragBaseRevision = newRev;
+                    if (op.isLayout && op.recordUndo && !moreLayout) {
                         m_undo.available = true;
                         m_undo.expectedRevision = newRev;
                         m_undo.groups = op.undoGroups;

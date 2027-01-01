@@ -354,7 +354,11 @@ void AgentDirectory::buildVisibleLayout(QList<QPair<int, QStringList>> &groupsOu
 
 void AgentDirectory::enqueueLayoutFromLists(int expectedRevision,
                                             const QList<QPair<int, QStringList>> &groups,
-                                            const QStringList &ungrouped)
+                                            const QStringList &ungrouped,
+                                            bool recordUndo, bool isUndo,
+                                            const QString &undoLabel,
+                                            const QList<QPair<int, QStringList>> &undoGroups,
+                                            const QStringList &undoUngrouped)
 {
     QJsonArray groupsJson;
     for (const auto &pair : groups) {
@@ -382,6 +386,11 @@ void AgentDirectory::enqueueLayoutFromLists(int expectedRevision,
     };
     op.isLayout = true;
     op.expectedRevision = expectedRevision;
+    op.recordUndo = recordUndo;
+    op.isUndo = isUndo;
+    op.undoLabel = undoLabel;
+    op.undoGroups = undoGroups;
+    op.undoUngrouped = undoUngrouped;
     enqueueViewWrite(std::move(op));
 }
 
@@ -696,6 +705,129 @@ void AgentDirectory::cancelDrag()
     }
 }
 
+bool AgentDirectory::flatModelContainsKey(const QString &rowKey) const
+{
+    if (!m_flatModel || rowKey.isEmpty())
+        return false;
+    return m_flatModel->indexOfKey(rowKey) >= 0;
+}
+
+QVariantMap AgentDirectory::dropTargetForFlatRow(int flatRow, bool lowerHalf, bool draggingGroup) const
+{
+    QVariantMap out{
+        {u"targetGroupId"_s, -1},
+        {u"targetIndex"_s, 0},
+        {u"onHeader"_s, false},
+        {u"lineAfterRow"_s, -1},
+    };
+    if (!m_flatModel)
+        return out;
+    const auto &entries = m_flatModel->entries();
+    const int n = entries.size();
+    if (n == 0)
+        return out;
+
+    // Never allow dropping above taOS Agent.
+    int firstNonTaos = 0;
+    while (firstNonTaos < n && entries.at(firstNonTaos).rowKey == u"taos-agent"_s)
+        ++firstNonTaos;
+    if (firstNonTaos >= n)
+        return out;
+
+    int row = qBound(firstNonTaos, flatRow, n - 1);
+    const AgentListEntry &cur = entries.at(row);
+
+    if (draggingGroup) {
+        int groupIdx = 0;
+        int curGroupIdx = -1;
+        int lastRowOfPrevGroup = -1;
+        int firstRowOfGroup = -1;
+        int seenGroups = 0;
+        for (int i = firstNonTaos; i < n; ++i) {
+            const AgentListEntry &e = entries.at(i);
+            if (e.rowKind == u"group"_s) {
+                ++seenGroups;
+                if (i <= row) {
+                    curGroupIdx = seenGroups - 1;
+                    firstRowOfGroup = i;
+                }
+            } else if (e.rowKind == u"not-grouped"_s) {
+                break;
+            }
+            if (curGroupIdx >= 0 && e.rowKind != u"not-grouped"_s) {
+                // Track the last visible member of the group containing `row`.
+                bool inSameGroup = (i == firstRowOfGroup) || (e.rowKind == u"agent"_s);
+                if (inSameGroup && i >= firstRowOfGroup)
+                    lastRowOfPrevGroup = i;
+            }
+        }
+        if (seenGroups == 0)
+            return out;
+        if (curGroupIdx < 0)
+            return out;
+        if (lowerHalf) {
+            groupIdx = curGroupIdx + 1;
+            // Find the last row belonging to curGroupIdx (heading + all its visible members).
+            int endRow = firstRowOfGroup;
+            for (int i = firstRowOfGroup + 1; i < n; ++i) {
+                if (entries.at(i).rowKind == u"agent"_s)
+                    endRow = i;
+                else
+                    break;
+            }
+            out.insert(u"targetGroupId"_s, cur.groupId);
+            out.insert(u"targetIndex"_s, groupIdx);
+            out.insert(u"onHeader"_s, false);
+            out.insert(u"lineAfterRow"_s, endRow);
+        } else {
+            groupIdx = curGroupIdx;
+            out.insert(u"targetGroupId"_s, cur.groupId);
+            out.insert(u"targetIndex"_s, groupIdx);
+            out.insert(u"onHeader"_s, false);
+            out.insert(u"lineAfterRow"_s, firstRowOfGroup - 1);
+        }
+        return out;
+    }
+
+    // Dragging an agent: determine owning groupId and member index purely from m_flatModel.
+    if (cur.rowKind == u"group"_s) {
+        out.insert(u"targetGroupId"_s, cur.groupId);
+        out.insert(u"targetIndex"_s, 0);
+        out.insert(u"onHeader"_s, true);
+        out.insert(u"lineAfterRow"_s, -1);
+        return out;
+    }
+    if (cur.rowKind == u"not-grouped"_s) {
+        out.insert(u"targetGroupId"_s, 0);
+        out.insert(u"targetIndex"_s, 0);
+        out.insert(u"onHeader"_s, true);
+        out.insert(u"lineAfterRow"_s, -1);
+        return out;
+    }
+
+    // cur.rowKind == "agent": walk back to find its heading and count preceding members.
+    int ownerGroupId = cur.groupId;
+    int memberIdx = 0;
+    for (int i = row - 1; i >= firstNonTaos; --i) {
+        const AgentListEntry &prev = entries.at(i);
+        if (prev.rowKind == u"group"_s) {
+            ownerGroupId = prev.groupId;
+            break;
+        }
+        if (prev.rowKind == u"not-grouped"_s) {
+            ownerGroupId = 0;
+            break;
+        }
+        if (prev.rowKind == u"agent"_s)
+            ++memberIdx;
+    }
+    out.insert(u"targetGroupId"_s, ownerGroupId);
+    out.insert(u"targetIndex"_s, lowerHalf ? memberIdx + 1 : memberIdx);
+    out.insert(u"onHeader"_s, false);
+    out.insert(u"lineAfterRow"_s, lowerHalf ? row : row - 1);
+    return out;
+}
+
 void AgentDirectory::dropAgentAt(const QString &agentId, int targetGroupId, int targetIndexInGroup)
 {
     if (agentId.isEmpty() || agentId == u"taos-agent"_s || m_incomplete || isGroupWriteBusy()) {
@@ -703,13 +835,6 @@ void AgentDirectory::dropAgentAt(const QString &agentId, int targetGroupId, int 
         return;
     }
     const int baseRev = m_dragging ? m_dragBaseRevision : m_viewRevision;
-    const bool wasDragging = m_dragging;
-    m_dragging = false;
-    m_hasDeferredLoaded = false;
-    m_deferredObj = {};
-    m_deferredFetchSeq = 0;
-    if (wasDragging)
-        Q_EMIT dragChanged();
 
     QList<QPair<int, QStringList>> prevGroups;
     QStringList prevUngrouped;
@@ -732,8 +857,10 @@ void AgentDirectory::dropAgentAt(const QString &agentId, int targetGroupId, int 
             curIdx = idx;
         }
     }
-    if (curGroupId < 0)
+    if (curGroupId < 0) {
+        cancelDrag();
         return;
+    }
 
     int targetPairIdx = -1;
     if (targetGroupId > 0) {
@@ -743,8 +870,10 @@ void AgentDirectory::dropAgentAt(const QString &agentId, int targetGroupId, int 
                 break;
             }
         }
-        if (targetPairIdx < 0)
+        if (targetPairIdx < 0) {
+            cancelDrag();
             return;
+        }
     }
 
     QList<QPair<int, QStringList>> nextGroups = prevGroups;
@@ -768,8 +897,18 @@ void AgentDirectory::dropAgentAt(const QString &agentId, int targetGroupId, int 
         dest.insert(insertIdx, agentId);
     }
 
-    if (nextGroups == prevGroups && nextUngrouped == prevUngrouped)
+    if (nextGroups == prevGroups && nextUngrouped == prevUngrouped) {
+        cancelDrag();
         return;
+    }
+
+    const bool wasDragging = m_dragging;
+    m_dragging = false;
+    m_hasDeferredLoaded = false;
+    m_deferredObj = {};
+    m_deferredFetchSeq = 0;
+    if (wasDragging)
+        Q_EMIT dragChanged();
 
     QString agentTitle = agentId;
     if (m_model) {
@@ -785,37 +924,9 @@ void AgentDirectory::dropAgentAt(const QString &agentId, int targetGroupId, int 
         }
     }
 
-    QJsonArray groupsJson;
-    for (const auto &pair : nextGroups) {
-        QJsonArray members;
-        for (const QString &aid : pair.second) {
-            if (!aid.isEmpty() && aid != u"taos-agent"_s)
-                members.append(aid);
-        }
-        groupsJson.append(QJsonObject{{u"id"_s, pair.first}, {u"agents"_s, members}});
-    }
-    QJsonArray ungroupedJson;
-    for (const QString &aid : nextUngrouped) {
-        if (!aid.isEmpty() && aid != u"taos-agent"_s)
-            ungroupedJson.append(aid);
-    }
-
-    commitWantedLayout(nextGroups, nextUngrouped);
-    ViewWriteOp op;
-    op.method = u"PUT"_s;
-    op.path = u"/api/agents/view/layout"_s;
-    op.body = QJsonObject{
-        {u"revision"_s, baseRev},
-        {u"groups"_s, groupsJson},
-        {u"ungrouped"_s, ungroupedJson},
-    };
-    op.isLayout = true;
-    op.expectedRevision = baseRev;
-    op.recordUndo = true;
-    op.undoLabel = tr("Moved %1").arg(agentTitle);
-    op.undoGroups = prevGroups;
-    op.undoUngrouped = prevUngrouped;
-    enqueueViewWrite(std::move(op));
+    enqueueLayoutFromLists(baseRev, nextGroups, nextUngrouped,
+                           /*recordUndo=*/true, /*isUndo=*/false,
+                           tr("Moved %1").arg(agentTitle), prevGroups, prevUngrouped);
 }
 
 void AgentDirectory::dropGroupAt(int groupId, int targetGroupIndex)
@@ -825,13 +936,6 @@ void AgentDirectory::dropGroupAt(int groupId, int targetGroupIndex)
         return;
     }
     const int baseRev = m_dragging ? m_dragBaseRevision : m_viewRevision;
-    const bool wasDragging = m_dragging;
-    m_dragging = false;
-    m_hasDeferredLoaded = false;
-    m_deferredObj = {};
-    m_deferredFetchSeq = 0;
-    if (wasDragging)
-        Q_EMIT dragChanged();
 
     QList<QPair<int, QStringList>> prevGroups;
     QStringList prevUngrouped;
@@ -844,8 +948,10 @@ void AgentDirectory::dropGroupAt(int groupId, int targetGroupIndex)
             break;
         }
     }
-    if (curIdx < 0)
+    if (curIdx < 0) {
+        cancelDrag();
         return;
+    }
 
     QList<QPair<int, QStringList>> nextGroups = prevGroups;
     const auto moving = nextGroups.takeAt(curIdx);
@@ -853,8 +959,18 @@ void AgentDirectory::dropGroupAt(int groupId, int targetGroupIndex)
     insertIdx = qBound(0, insertIdx, nextGroups.size());
     nextGroups.insert(insertIdx, moving);
 
-    if (nextGroups == prevGroups)
+    if (nextGroups == prevGroups) {
+        cancelDrag();
         return;
+    }
+
+    const bool wasDragging = m_dragging;
+    m_dragging = false;
+    m_hasDeferredLoaded = false;
+    m_deferredObj = {};
+    m_deferredFetchSeq = 0;
+    if (wasDragging)
+        Q_EMIT dragChanged();
 
     QString gName = tr("group");
     for (const QVariant &gv : m_groups) {
@@ -865,37 +981,9 @@ void AgentDirectory::dropGroupAt(int groupId, int targetGroupIndex)
         }
     }
 
-    QJsonArray groupsJson;
-    for (const auto &pair : nextGroups) {
-        QJsonArray members;
-        for (const QString &aid : pair.second) {
-            if (!aid.isEmpty() && aid != u"taos-agent"_s)
-                members.append(aid);
-        }
-        groupsJson.append(QJsonObject{{u"id"_s, pair.first}, {u"agents"_s, members}});
-    }
-    QJsonArray ungroupedJson;
-    for (const QString &aid : prevUngrouped) {
-        if (!aid.isEmpty() && aid != u"taos-agent"_s)
-            ungroupedJson.append(aid);
-    }
-
-    commitWantedLayout(nextGroups, prevUngrouped);
-    ViewWriteOp op;
-    op.method = u"PUT"_s;
-    op.path = u"/api/agents/view/layout"_s;
-    op.body = QJsonObject{
-        {u"revision"_s, baseRev},
-        {u"groups"_s, groupsJson},
-        {u"ungrouped"_s, ungroupedJson},
-    };
-    op.isLayout = true;
-    op.expectedRevision = baseRev;
-    op.recordUndo = true;
-    op.undoLabel = tr("Moved %1").arg(gName);
-    op.undoGroups = prevGroups;
-    op.undoUngrouped = prevUngrouped;
-    enqueueViewWrite(std::move(op));
+    enqueueLayoutFromLists(baseRev, nextGroups, prevUngrouped,
+                           /*recordUndo=*/true, /*isUndo=*/false,
+                           tr("Moved %1").arg(gName), prevGroups, prevUngrouped);
 }
 
 void AgentDirectory::undoLastDrag()
@@ -906,35 +994,8 @@ void AgentDirectory::undoLastDrag()
     const QList<QPair<int, QStringList>> groups = m_undo.groups;
     const QStringList ungrouped = m_undo.ungrouped;
     clearUndo();
-
-    QJsonArray groupsJson;
-    for (const auto &pair : groups) {
-        QJsonArray members;
-        for (const QString &aid : pair.second) {
-            if (!aid.isEmpty() && aid != u"taos-agent"_s)
-                members.append(aid);
-        }
-        groupsJson.append(QJsonObject{{u"id"_s, pair.first}, {u"agents"_s, members}});
-    }
-    QJsonArray ungroupedJson;
-    for (const QString &aid : ungrouped) {
-        if (!aid.isEmpty() && aid != u"taos-agent"_s)
-            ungroupedJson.append(aid);
-    }
-
-    commitWantedLayout(groups, ungrouped);
-    ViewWriteOp op;
-    op.method = u"PUT"_s;
-    op.path = u"/api/agents/view/layout"_s;
-    op.body = QJsonObject{
-        {u"revision"_s, expectedRev},
-        {u"groups"_s, groupsJson},
-        {u"ungrouped"_s, ungroupedJson},
-    };
-    op.isLayout = true;
-    op.expectedRevision = expectedRev;
-    op.isUndo = true;
-    enqueueViewWrite(std::move(op));
+    enqueueLayoutFromLists(expectedRev, groups, ungrouped,
+                           /*recordUndo=*/false, /*isUndo=*/true);
 }
 
 } // namespace Taos::Apps
