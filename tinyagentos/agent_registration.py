@@ -7,6 +7,7 @@ never leaves an orphan registry row if saving ``config.yaml`` fails.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 
@@ -108,7 +109,7 @@ async def persist_registered_agent(
     try:
         await save_fn(config, config.config_path)
     except Exception as exc:
-        if _canonical_id_on_disk(getattr(config, "config_path", None), canonical_id):
+        if await asyncio.to_thread(_canonical_id_on_disk, getattr(config, "config_path", None), canonical_id):
             logger.warning(
                 "save_config_locked raised after persisting %s to disk; keeping entry and registry row: %s",
                 canonical_id, exc,
