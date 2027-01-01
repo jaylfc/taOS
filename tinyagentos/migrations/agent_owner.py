@@ -92,9 +92,10 @@ async def rekey_config_agent_views(
         cid = str(agent.get("registry_canonical_id") or "").strip()
         if not cid:
             continue
-        cfg_id = str(agent.get("id") or agent.get("name") or "").strip()
-        if cfg_id:
-            pairs.append((f"config:{cfg_id}", cid))
+        for key in (agent.get("id"), agent.get("name")):
+            val = str(key or "").strip()
+            if val:
+                pairs.append((f"config:{val}", cid))
     total = 0
     for old_key, new_cid in dict.fromkeys(pairs):
         try:

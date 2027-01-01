@@ -31,6 +31,7 @@ from httpx import ASGITransport, AsyncClient
 
 from tinyagentos.agent_registry_store import AgentRegistryStore
 from tinyagentos.agent_view_store import AgentViewStore
+from tinyagentos.config import load_config, save_config_locked
 from tinyagentos.migrations.agent_owner import run_agent_owner_startup
 from tinyagentos.routes import agent_import, agents as agents_route
 
@@ -368,3 +369,55 @@ async def test_hermes_bundle_import_registers_canonical_id_and_rolls_back_on_sav
 
     assert len(config.agents) == 1
     assert [r["canonical_id"] for r in await registry.list_all()] == [cid]
+
+
+@pytest.mark.asyncio
+async def test_load_config_without_id_rekeys_config_name_across_real_restart(stores, tmp_path):
+    """Real load_config() mints a fresh UUID id for an entry written without id;
+    views stored under config:<name> must still move to the canonical id and
+    survive a second load_config + startup."""
+    registry, view = stores
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text(
+        "agents:\n  - name: helper\n    display_name: Helper\n    host: h1\n",
+        encoding="utf-8",
+    )
+    lbl_id, _ = await view.create_label_and_bump("user-a", "pinned", "teal")
+    await view.patch_agent(
+        "user-a",
+        "config:helper",
+        {"shown_name": "Renamed Helper", "colour": "orange"},
+        [lbl_id],
+    )
+
+    cfg1 = load_config(cfg_path)
+    assert len(cfg1.agents) == 1
+    assert cfg1.agents[0].get("id") and cfg1.agents[0]["id"] != "helper"
+
+    assigned1 = await run_agent_owner_startup(
+        cfg1, registry, _auth_mgr("user-a"), view, save_config_locked,
+    )
+    assert assigned1 == ["helper"]
+    cid = cfg1.agents[0].get("registry_canonical_id")
+    assert cid and not cid.startswith("config:")
+
+    snap1 = await view.snapshot("user-a", [cid, "config:helper", f"config:{cfg1.agents[0]['id']}"])
+    assert [r["agent_id"] for r in snap1["rows"]] == [cid]
+    assert snap1["rows"][0]["shown_name"] == "Renamed Helper"
+    assert snap1["rows"][0]["colour"] == "orange"
+    assert snap1["agent_labels"][cid] == [lbl_id]
+    assert snap1["agent_labels"]["config:helper"] == []
+    rev1 = snap1["revision"]
+
+    # Second real load_config + startup: completely unchanged.
+    cfg2 = load_config(cfg_path)
+    assigned2 = await run_agent_owner_startup(
+        cfg2, registry, _auth_mgr("user-a"), view, save_config_locked,
+    )
+    assert assigned2 == []
+    assert cfg2.agents[0]["registry_canonical_id"] == cid
+    snap2 = await view.snapshot("user-a", [cid, "config:helper"])
+    assert snap2["revision"] == rev1
+    assert [r["agent_id"] for r in snap2["rows"]] == [cid]
+    assert snap2["rows"][0]["shown_name"] == "Renamed Helper"
+    assert snap2["agent_labels"][cid] == [lbl_id]
