@@ -334,28 +334,24 @@ async def _classify_proof(
     return proof_status, proven, proven_iat
 
 
-async def _retire_request_notification(request: Request, request_id: str) -> None:
-    """Archive the bell notification for a now-decided auth request so it leaves
-    the active list. Best effort: never fails the decision."""
-    notifs = getattr(request.app.state, "notifications", None)
-    if notifs is None:
-        return
-    try:
-        await notifs.archive_by_source_ref("auth_requests", request_id)
-    except Exception:
-        pass
+async def _retire_request_notification(
+    request: Request, request_id: str, *, outcome: str
+) -> None:
+    from tinyagentos.decision_events import retire_request_and_notify
+
+    await retire_request_and_notify(
+        request, source="auth_requests", kind="auth_request", request_id=request_id, outcome=outcome
+    )
 
 
-async def _retire_scope_request_notification(request: Request, request_id: str) -> None:
-    """Archive the bell notification for a now-decided scope request so it leaves
-    the active list. Best effort: never fails the decision."""
-    notifs = getattr(request.app.state, "notifications", None)
-    if notifs is None:
-        return
-    try:
-        await notifs.archive_by_source_ref("agent_scope_requests", request_id)
-    except Exception:
-        pass
+async def _retire_scope_request_notification(
+    request: Request, request_id: str, *, outcome: str
+) -> None:
+    from tinyagentos.decision_events import retire_request_and_notify
+
+    await retire_request_and_notify(
+        request, source="agent_scope_requests", kind="scope_request", request_id=request_id, outcome=outcome
+    )
 
 
 # Single source of truth for which scopes are meaningless without a project
@@ -1222,7 +1218,7 @@ async def approve_request_record(
                 # wrote, then surface the original error.
                 await _undo_reuse_writes()
                 raise
-            await _retire_request_notification(request, record["id"])
+            await _retire_request_notification(request, record["id"], outcome="allowed")
             return {"status": "accepted", "canonical_id": existing_cid}
         raise HTTPException(
             status_code=409,
@@ -1615,7 +1611,7 @@ async def approve_request_record(
             approval_started_ts=approval_started_ts,
         )
         raise
-    await _retire_request_notification(request, record["id"])
+    await _retire_request_notification(request, record["id"], outcome="allowed")
     return {"status": "accepted", "canonical_id": canonical_id}
 
 
@@ -2476,7 +2472,7 @@ async def deny_auth_request(
                 detail="request was decided concurrently; check current status",
             )
 
-        await _retire_request_notification(request, request_id)
+        await _retire_request_notification(request, request_id, outcome="refused")
         return {"status": "refused"}
 
 
@@ -3021,7 +3017,7 @@ async def approve_scope_request(
                 detail="request was decided concurrently; check current status",
             )
 
-    await _retire_scope_request_notification(request, req_id)
+    await _retire_scope_request_notification(request, req_id, outcome="allowed")
     return {
         "status": "accepted",
         "canonical_id": canonical_id,
@@ -3078,7 +3074,7 @@ async def deny_scope_request(
                 detail="request was decided concurrently; check current status",
             )
 
-    await _retire_scope_request_notification(request, req_id)
+    await _retire_scope_request_notification(request, req_id, outcome="refused")
     return {"status": "refused"}
 
 

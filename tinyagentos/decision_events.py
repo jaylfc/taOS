@@ -122,3 +122,87 @@ async def reopen_asked_list_items(
         )
 
 
+async def publish_request_decided(
+    request: Request,
+    *,
+    kind: str,
+    request_id: str,
+    outcome: str,
+    user_ids: list[str],
+) -> None:
+    """Best-effort live SSE event when an access request (scope or auth) is decided."""
+    bus = getattr(request.app.state, "event_bus", None)
+    if bus is None:
+        return
+    for uid in sorted({str(u or "").strip() for u in user_ids if str(u or "").strip()}):
+        try:
+            await bus.publish_to(
+                f"user:{uid}",
+                SystemEvent(
+                    kind="request.decided",
+                    source="decisions",
+                    targets=["user"],
+                    payload={
+                        "kind": kind,
+                        "request_id": request_id,
+                        "outcome": outcome,
+                    },
+                ),
+            )
+        except Exception:
+            logger.warning(
+                "request.decided SSE broadcast failed for %s %s",
+                kind,
+                request_id,
+                exc_info=True,
+            )
+
+
+async def retire_request_and_notify(
+    request: Request,
+    *,
+    source: str,
+    kind: str,
+    request_id: str,
+    outcome: str,
+) -> None:
+    """Archive a request's bell notification and publish a live ``request.decided`` SSE event.
+
+    Delivers to the deciding user (an expiry has none), any archived-notification recipients, and
+    the same visibility set as GET /api/decisions/earlier (admins for auth and
+    scope requests, plus the agent's owner for scope requests) even when no
+    bell notification row was stored.
+    """
+    from tinyagentos.notification_labels import admin_user_ids
+
+    app_state = request.app.state
+    notifs = getattr(app_state, "notifications", None)
+    hit = []
+    if notifs is not None:
+        try:
+            hit = await notifs.archive_by_data_ref(source, "request_id", request_id) or []
+        except Exception:
+            pass
+    uids: list[str] = [h.get("user_id") for h in hit if isinstance(h, dict) and h.get("user_id")]
+    # An expiry is swept inside whoever's GET came by: that caller decided nothing and may not see the request.
+    if outcome != "expired" and getattr(request.state, "user_id", None):
+        uids.append(request.state.user_id)
+    uids.extend(admin_user_ids(app_state))
+    if kind == "scope_request":
+        sstore = getattr(app_state, "agent_scope_requests", None)
+        reg = getattr(app_state, "agent_registry", None)
+        if sstore is not None and reg is not None:
+            try:
+                rec = await sstore.get(request_id)
+                cid = rec.get("canonical_id") if isinstance(rec, dict) else None
+                agent = await reg.get(cid) if cid else None
+                owner = agent.get("user_id") if isinstance(agent, dict) else None
+                if owner:
+                    uids.append(str(owner))
+            except Exception:
+                pass
+    await publish_request_decided(
+        request, kind=kind, request_id=request_id, outcome=outcome, user_ids=uids
+    )
+
+

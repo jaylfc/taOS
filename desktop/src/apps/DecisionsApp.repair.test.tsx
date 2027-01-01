@@ -61,6 +61,10 @@ const empty = {
   "GET /api/decisions?status=pending": { ok: true, body: [] },
   "GET /api/decisions?status=answered": { ok: true, body: [] },
   "GET /api/decisions?status=withdrawn": { ok: true, body: [] },
+  "GET /api/decisions/earlier?limit=50&status=decided": {
+    ok: true,
+    body: { items: [], next_cursor: null, has_more: false, total_count: 0 },
+  },
   "GET /api/agents/auth-requests?status=pending": { ok: true, body: { requests: [] } },
   "GET /api/agents/scope-requests?status=pending": { ok: true, body: { requests: [] } },
 };
@@ -278,8 +282,34 @@ describe("DecisionsApp repairs", () => {
 
   it("the archive says when it was answered, not when it was asked", async () => {
     const now = Date.now() / 1000;
-    const done = makeDecision({ id: "dec-a", status: "answered", created_at: now - 9 * 86400, answer: { value: "konva", answered_at: now - 7200 } });
-    vi.stubGlobal("fetch", mockFetch({ ...empty, "GET /api/decisions?status=answered": { ok: true, body: [done] } }));
+    const answeredAt = now - 7200;
+    const done = makeDecision({
+      id: "dec-a",
+      status: "answered",
+      created_at: now - 9 * 86400,
+      answered_at: answeredAt,
+      answer: { value: "konva", answered_at: answeredAt },
+    });
+    const earlierRow = {
+      ...done,
+      kind: "decision",
+      who_asked: done.from_agent,
+      summary: done.question,
+      outcome: "answered",
+      granted: "Konva",
+      decided_at: answeredAt,
+    };
+    vi.stubGlobal(
+      "fetch",
+      mockFetch({
+        ...empty,
+        "GET /api/decisions?status=answered": { ok: true, body: [done] },
+        "GET /api/decisions/earlier?limit=50&status=decided": {
+          ok: true,
+          body: { items: [earlierRow], next_cursor: null, has_more: false, total_count: 1 },
+        },
+      }),
+    );
     render(<DecisionsApp windowId="w1" />);
     await flush();
     fireEvent.click(screen.getByRole("tab", { name: /archive/i }));

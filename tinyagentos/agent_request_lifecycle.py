@@ -358,7 +358,9 @@ async def _assign_existing_under_lock(request, request_id, body, user, store):
         if was_cancelled:
             # Refusal committed: keep the assignment and propagate cancellation.
             try:
-                await _await_cleanup(_retire_request_notification(request, request_id))
+                await _await_cleanup(
+                    _retire_request_notification(request, request_id, outcome="refused")
+                )
             except Exception:
                 logger.warning(
                     "use-existing: could not retire notification for %s",
@@ -366,7 +368,7 @@ async def _assign_existing_under_lock(request, request_id, body, user, store):
                 )
             raise asyncio.CancelledError()
 
-        await _retire_request_notification(request, request_id)
+        await _retire_request_notification(request, request_id, outcome="refused")
         return {
             "status": "assigned",
             "canonical_id": canonical_id,

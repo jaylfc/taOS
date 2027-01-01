@@ -97,7 +97,7 @@ async def _sweep_store(
                 if request_id not in flipped:
                     continue
                 try:
-                    await retire(request, request_id)
+                    await retire(request, request_id, outcome="expired")
                 except Exception:
                     logger.warning(
                         "agent-request sweep: could not archive bell for %s",

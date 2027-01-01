@@ -22,11 +22,9 @@ from pydantic import BaseModel, Field, model_validator
 
 from tinyagentos.account_cleanup import pairing_accepted
 from tinyagentos.auth_context import CurrentUser
-from tinyagentos.project_create_guard import (
-    closed_project_create_reason,
-    closed_project_create_response,
-)
+from tinyagentos.project_create_guard import closed_project_create_reason, closed_project_create_response
 from tinyagentos.decisions.decision_store import DECISION_TYPES, PRIORITIES
+from tinyagentos.decisions_earlier import handle_list_earlier_decisions
 from tinyagentos import decision_events as _decision_events
 from tinyagentos.agent_request_locks import approve_lock
 from tinyagentos.device_auth import current_user_or_device
@@ -593,6 +591,7 @@ async def list_decisions(
     return {"items": await with_asker_names(request.app.state, await store.list(**kwargs))}
 
 
+router.add_api_route("/api/decisions/earlier", handle_list_earlier_decisions, methods=["GET"])
 # Agent-decisions list (filtered by the asking agent). Must be registered
 # BEFORE the parameterised GET /api/decisions/{decision_id} so the literal
 # "agent" segment is not captured as a decision_id.
