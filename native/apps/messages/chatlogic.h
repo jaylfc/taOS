@@ -86,6 +86,9 @@ QVariantList segments(const QString &content);
 /// True for a message the transcript should collapse.
 bool isLongText(const QString &content);
 
+/// Plain single-line preview with markdown syntax stripped (for reply banner & quote).
+QString plainPreview(const QString &raw);
+
 QString escapeHtml(const QString &s);
 
 } // namespace Taos::Messages

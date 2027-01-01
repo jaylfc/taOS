@@ -970,8 +970,8 @@ inline QString controls(QQmlEngine *engine)
         kit |= row.label.contains(QStringLiteral("control-kit"));
         bare |= row.label.contains(QStringLiteral("control-bare"));
     }
-    line(QStringLiteral("CONTROL|kit button with TouchTarget|%1").arg(kit ? "LISTED (wrong)" : "not listed"));
-    line(QStringLiteral("CONTROL|bare 24 px MouseArea|%1").arg(bare ? "listed" : "NOT LISTED (wrong)"));
+    line(QStringLiteral("CONTROL|kit button with TouchTarget|%1").arg(QString::fromUtf8(kit ? "LISTED (wrong)" : "not listed")));
+    line(QStringLiteral("CONTROL|bare 24 px MouseArea|%1").arg(QString::fromUtf8(bare ? "listed" : "NOT LISTED (wrong)")));
     if (r.phone.pressables != 2)
         return QStringLiteral("the controls window has %1 pressables, not 2").arg(r.phone.pressables);
     if (kit || !bare)

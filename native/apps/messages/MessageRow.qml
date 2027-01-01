@@ -11,6 +11,8 @@ Item {
     required property var model
     required property var engine
     required property int index
+    property bool hiddenForAction: false
+    signal actionsRequested(var msgModel, var bubbleItem, var anchorItem, real localX, real localY)
     width: ListView.view ? ListView.view.width : 600
     implicitHeight: col.implicitHeight
     height: implicitHeight
@@ -105,18 +107,26 @@ Item {
             width: parent.width
             height: Math.max(root.phone ? Look.minHit : 0, rowBody.implicitHeight + (model.groupStart ? 14 : 4))
 
-            // Copy on phone via long press: full row height (>= Look.minHit) over the bubble column
-            // so the bubble keeps its natural height and empty middle space stays free for jumpToLatest.
+            // Phone long-press (Option A): full row height (>= Look.minHit) over the bubble column
+            // opens the quick-reactions + actions overlay while keeping empty middle space free.
+            // Desktop right-click opens the same overlay.
             Item {
+                id: bubblePressArea
+                objectName: "bubblePressArea"
                 x: rowBody.x + bubble.x
                 y: 0
                 width: bubble.width
                 height: parent.height
                 TapHandler {
-                    enabled: root.phone && !root.deleted && root.model.content !== ""
+                    enabled: root.phone && !root.deleted && !root.model.isLocal
                     acceptedDevices: PointerDevice.TouchScreen
                     longPressThreshold: 0.5
-                    onLongPressed: root.engine.copyText(root.model.content)
+                    onLongPressed: root.actionsRequested(root.model, bubble, bubble, 0, 0)
+                }
+                TapHandler {
+                    enabled: !root.phone && !root.deleted && !root.model.isLocal
+                    acceptedButtons: Qt.RightButton
+                    onTapped: (ev) => root.actionsRequested(root.model, bubble, bubblePressArea, ev.position.x, ev.position.y)
                 }
             }
 
@@ -197,6 +207,7 @@ Item {
                     id: bubble
                     objectName: "bubble"
                     visible: root.showBubble || root.deleted
+                    opacity: root.hiddenForAction ? 0 : 1
                     x: root.own ? parent.width - width : 0
                     width: root.bubbleWidth
                     radius: 20
@@ -220,6 +231,40 @@ Item {
                             font.italic: true
                             color: Look.textTertiary
                             font.pixelSize: Look.bodyLarge
+                        }
+
+                        // Subtle reply quote when replying to an earlier message
+                        Rectangle {
+                            id: replyQuote
+                            objectName: "replyQuote"
+                            visible: !root.deleted && root.model.replyPreview !== ""
+                            width: parent.width
+                            implicitHeight: visible ? replyQuoteCol.implicitHeight + 10 : 0
+                            height: implicitHeight
+                            radius: 8
+                            color: root.own ? Look.tint(Look.accentText, 0.14) : Look.hover
+                            Column {
+                                id: replyQuoteCol
+                                anchors.left: parent.left; anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.leftMargin: 10; anchors.rightMargin: 8
+                                spacing: 1
+                                TaosText {
+                                    width: parent.width
+                                    text: root.model.replyAuthor
+                                    font.pixelSize: Look.caption
+                                    font.weight: Font.DemiBold
+                                    color: root.own ? Look.accentText : Look.textSecondary
+                                    elide: Text.ElideRight
+                                }
+                                TaosText {
+                                    width: parent.width
+                                    text: root.model.replyPreview
+                                    font.pixelSize: Look.small
+                                    color: root.own ? Look.tint(Look.accentText, 0.85) : Look.textTertiary
+                                    elide: Text.ElideRight
+                                }
+                            }
                         }
 
                         Item {
@@ -266,15 +311,18 @@ Item {
                 }
 
                 // Status / actions under bubble, on its side (grows left for own messages, never leaves the pane).
+                // Tight to its own bubble (4 px via rowBody.spacing), with extra space below so it
+                // clearly belongs to this message rather than the next one (>= 12 px).
                 Column {
                     id: statusBlock
                     objectName: "statusBlock"
                     width: parent.width
                     spacing: 4
+                    bottomPadding: 10
                     visible: !root.deleted && (root.model.isLong || root.showWorking
                              || root.model.state === "streaming" || root.model.state === "error"
                              || root.model.reactionsText !== "" || root.model.replyCount > 0
-                             || root.sending || root.failed)
+                             || root.model.pinned || root.sending || root.failed)
                     // show more
                     C.AbstractButton {
                         id: moreBtn
@@ -323,13 +371,63 @@ Item {
                         text: qsTr("The reply stopped with an error."); color: Look.danger; font.pixelSize: Look.small
                         Accessible.ignored: false; Accessible.role: Accessible.StaticText; Accessible.name: text
                     }
-                    TaosText {
-                        id: reactionsLine
-                        visible: root.model.reactionsText !== "" && !root.deleted
+                    Row {
+                        id: pinnedBadge
+                        objectName: "pinnedBadge"
+                        readonly property real pinTop: root.y + rowContainer.y + rowBody.y + statusBlock.y + y
+                        visible: root.model.pinned && !root.deleted
+                        opacity: (!root.listView || (pinTop >= root.viewTop && pinTop + implicitHeight <= root.viewBottom)) ? 1 : 0
+                        x: root.own ? parent.width - implicitWidth : 0
+                        spacing: 4
+                        MIcon { name: "pin"; size: 12; color: Look.textTertiary; anchors.verticalCenter: parent.verticalCenter }
+                        TaosText {
+                            text: qsTr("Pinned")
+                            font.pixelSize: Look.small
+                            color: Look.textTertiary
+                            Accessible.ignored: false; Accessible.role: Accessible.StaticText; Accessible.name: text
+                        }
+                    }
+                    Flow {
+                        id: reactionsFlow
+                        objectName: "reactionsFlow"
+                        visible: root.model.reactions.length > 0 && !root.deleted
                         width: parent.width
-                        wrapMode: Text.Wrap
-                        horizontalAlignment: root.own ? Text.AlignRight : Text.AlignLeft
-                        text: root.model.reactionsText; font.pixelSize: Look.small; color: Look.textSecondary
+                        layoutDirection: root.own ? Qt.RightToLeft : Qt.LeftToRight
+                        spacing: 6
+                        Repeater {
+                            model: root.model.reactions
+                            delegate: C.AbstractButton {
+                                id: reactPill
+                                objectName: "reactionPill"
+                                required property var modelData
+                                readonly property bool active: modelData.reacted
+                                topInset: root.phone ? Math.max(0, (Look.minHit - 26) / 2) : 0
+                                bottomInset: topInset
+                                implicitWidth: Math.max(root.phone ? Look.minHit : 36, pillText.implicitWidth + 16)
+                                implicitHeight: 26 + 2 * topInset
+                                hoverEnabled: true
+                                focusPolicy: Qt.StrongFocus
+                                Accessible.role: Accessible.Button
+                                Accessible.name: qsTr("%1 %2").arg(modelData.emoji).arg(modelData.count)
+                                onClicked: root.engine.toggleReaction(root.model.msgId, modelData.emoji)
+                                background: Rectangle {
+                                    radius: 13
+                                    color: reactPill.active
+                                        ? Look.tint(Look.accent, 0.2)
+                                        : (reactPill.hovered ? Look.hover : Look.card)
+                                    border.width: reactPill.visualFocus ? 2 : 1
+                                    border.color: reactPill.visualFocus ? Look.focusRing : (reactPill.active ? Look.accent : Look.hairline)
+                                }
+                                contentItem: TaosText {
+                                    id: pillText
+                                    text: reactPill.modelData.emoji + " " + reactPill.modelData.count
+                                    font.pixelSize: Look.small
+                                    color: reactPill.active ? Look.accent : Look.textSecondary
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+                            }
+                        }
                     }
                     TaosText {
                         id: repliesLine
@@ -361,25 +459,63 @@ Item {
                 }
             }
 
-            // Copy button beside the bubble (outside, on the free side), desktop only.
-            C.AbstractButton {
-                id: copyBtn
-                objectName: "copyMessage"
+            // Hover action bar beside the bubble (outside, on the free side), desktop only.
+            Row {
+                id: hoverBar
+                objectName: "messageHoverBar"
                 readonly property real contentTop: root.y + rowContainer.y + y
-                visible: !root.phone && !root.deleted && !root.sending && (root.showBubble || root.deleted)
+                readonly property bool barActive: hover.hovered || reactBtn.activeFocus || replyBtn.activeFocus || copyBtn.activeFocus || moreActionBtn.activeFocus
+                visible: !root.phone && !root.deleted && !root.sending && !root.model.isLocal && root.showBubble
                          && (!root.listView || (contentTop >= root.viewTop && contentTop + height <= root.viewBottom))
-                opacity: (hover.hovered || activeFocus) ? 1 : 0
-                enabled: true
-                focusPolicy: Qt.StrongFocus
-                hoverEnabled: true
-                x: root.own ? (rowBody.x + bubble.x - 32) : (rowBody.x + bubble.x + bubble.width + 8)
-                y: rowBody.y + bubble.y + 6
-                width: 24; height: 24
-                Accessible.role: Accessible.Button; Accessible.name: qsTr("Copy message text")
-                onClicked: root.engine.copyText(root.model.content)
-                background: Rectangle { radius: 5; color: copyBtn.hovered ? Look.raised : "transparent"
-                    border.width: copyBtn.visualFocus ? 2 : 0; border.color: Look.focusRing }
-                contentItem: MIcon { anchors.centerIn: parent; name: "copy"; size: 14; color: Look.textSecondary }
+                opacity: barActive ? 1 : 0
+                spacing: 2
+                x: root.own ? Math.max(4, rowBody.x + bubble.x - width - 6) : Math.min(parent.width - width - 4, rowBody.x + bubble.x + bubble.width + 6)
+                y: rowBody.y + bubble.y + 4
+
+                C.AbstractButton {
+                    id: reactBtn
+                    objectName: "reactMessage"
+                    width: 24; height: 24
+                    focusPolicy: Qt.StrongFocus; hoverEnabled: true
+                    Accessible.role: Accessible.Button; Accessible.name: qsTr("Add reaction")
+                    onClicked: root.actionsRequested(root.model, bubble, reactBtn, reactBtn.width / 2, reactBtn.height)
+                    background: Rectangle { radius: 5; color: reactBtn.hovered ? Look.raised : "transparent"
+                        border.width: reactBtn.visualFocus ? 2 : 0; border.color: Look.focusRing }
+                    contentItem: MIcon { anchors.centerIn: parent; name: "smile"; size: 14; color: Look.textSecondary }
+                }
+                C.AbstractButton {
+                    id: replyBtn
+                    objectName: "replyMessage"
+                    width: 24; height: 24
+                    focusPolicy: Qt.StrongFocus; hoverEnabled: true
+                    Accessible.role: Accessible.Button; Accessible.name: qsTr("Reply to message")
+                    onClicked: root.engine.startReply(root.model.msgId)
+                    background: Rectangle { radius: 5; color: replyBtn.hovered ? Look.raised : "transparent"
+                        border.width: replyBtn.visualFocus ? 2 : 0; border.color: Look.focusRing }
+                    contentItem: MIcon { anchors.centerIn: parent; name: "reply"; size: 14; color: Look.textSecondary }
+                }
+                C.AbstractButton {
+                    id: copyBtn
+                    objectName: "copyMessage"
+                    width: 24; height: 24
+                    focusPolicy: Qt.StrongFocus; hoverEnabled: true
+                    Accessible.role: Accessible.Button; Accessible.name: qsTr("Copy message text")
+                    onClicked: root.engine.copyText(root.model.content)
+                    background: Rectangle { radius: 5; color: copyBtn.hovered ? Look.raised : "transparent"
+                        border.width: copyBtn.visualFocus ? 2 : 0; border.color: Look.focusRing }
+                    contentItem: MIcon { anchors.centerIn: parent; name: "copy"; size: 14; color: Look.textSecondary }
+                }
+                C.AbstractButton {
+                    id: moreActionBtn
+                    objectName: "moreMessageActions"
+                    width: 24; height: 24
+                    focusPolicy: Qt.StrongFocus; hoverEnabled: true
+                    Accessible.role: Accessible.Button; Accessible.name: qsTr("More message actions")
+                    onClicked: root.actionsRequested(root.model, bubble, moreActionBtn, moreActionBtn.width / 2, moreActionBtn.height)
+                    background: Rectangle { radius: 5; color: moreActionBtn.hovered ? Look.raised : "transparent"
+                        border.width: moreActionBtn.visualFocus ? 2 : 0; border.color: Look.focusRing }
+                    contentItem: MIcon { anchors.centerIn: parent; name: "more"; size: 14; color: Look.textSecondary }
+                }
             }
         }
     }

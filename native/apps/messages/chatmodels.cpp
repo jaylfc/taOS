@@ -76,8 +76,9 @@ QHash<int, QByteArray> MessageModel::roleNames() const
             {StateRole, "state"}, {ErrorRole, "errorText"}, {TimeTextRole, "timeText"}, {FullTimeRole, "fullTime"},
             {GroupStartRole, "groupStart"}, {GroupEndRole, "groupEnd"}, {DayLabelRole, "dayLabel"}, {DividerRole, "newDivider"},
             {DeletedRole, "deleted"}, {EditedRole, "edited"}, {LongRole, "isLong"}, {ExpandedRole, "expanded"},
-            {ReactionsTextRole, "reactionsText"}, {ReplyCountRole, "replyCount"}, {CreatedAtRole, "createdAt"},
-            {LocalRole, "isLocal"}};
+            {ReactionsTextRole, "reactionsText"}, {ReactionsRole, "reactions"}, {ReplyCountRole, "replyCount"},
+            {CreatedAtRole, "createdAt"}, {LocalRole, "isLocal"}, {PinnedRole, "pinned"},
+            {ParentIdRole, "parentId"}, {ReplyAuthorRole, "replyAuthor"}, {ReplyPreviewRole, "replyPreview"}};
 }
 
 bool MessageModel::startsRun(int row) const
@@ -132,9 +133,54 @@ QVariant MessageModel::data(const QModelIndex &i, int role) const
                 out << it.key() + u" "_s + QString::number(it.value().toArray().size());
         return out.join(u"   "_s);
     }
+    case ReactionsRole: {
+        QVariantList out;
+        if (!m.reactions.isObject())
+            return out;
+        const QJsonObject o = m.reactions.toObject();
+        for (auto it = o.begin(); it != o.end(); ++it) {
+            const QJsonArray users = it.value().toArray();
+            if (users.isEmpty())
+                continue;
+            bool reacted = false;
+            for (const QJsonValue &u : users) {
+                const QString s = u.toString();
+                if ((!m_currentUser.isEmpty() && s == m_currentUser) || s == u"user"_s) {
+                    reacted = true;
+                    break;
+                }
+            }
+            out << QVariantMap{{u"emoji"_s, it.key()}, {u"count"_s, int(users.size())}, {u"reacted"_s, reacted}};
+        }
+        return out;
+    }
     case ReplyCountRole: return m.replyCount;
     case CreatedAtRole: return m.createdAt;
     case LocalRole: return !m.localId.isEmpty();
+    case PinnedRole: return !m.id.isEmpty() && m_pinnedIds.contains(m.id);
+    case ParentIdRole: return m.threadId;
+    case ReplyAuthorRole: {
+        if (m.threadId.isEmpty())
+            return QString();
+        const int p = indexOfId(m.threadId);
+        if (p < 0)
+            return QString();
+        const Msg &pm = m_msgs[p];
+        if (pm.own) return u"You"_s;
+        if (pm.authorType == u"system"_s) return u"System"_s;
+        return m_names.value(pm.authorId, pm.authorId);
+    }
+    case ReplyPreviewRole: {
+        if (m.threadId.isEmpty())
+            return QString();
+        const int p = indexOfId(m.threadId);
+        if (p < 0)
+            return QString();
+        const Msg &pm = m_msgs[p];
+        if (pm.deleted)
+            return u"Message deleted"_s;
+        return plainPreview(pm.content);
+    }
     }
     return {};
 }
@@ -143,6 +189,7 @@ void MessageModel::clear()
 {
     beginResetModel();
     m_msgs.clear();
+    m_pinnedIds.clear();
     m_dividerId.clear();
     endResetModel();
 }
@@ -310,7 +357,78 @@ void MessageModel::setReactions(const QString &id, const QJsonValue &r)
     if (row < 0)
         return;
     m_msgs[row].reactions = r;
-    emit dataChanged(index(row), index(row), {ReactionsTextRole});
+    emit dataChanged(index(row), index(row), {ReactionsTextRole, ReactionsRole});
+}
+
+void MessageModel::applyReactionDelta(const QString &id, const QString &emoji, const QString &actorId, bool added)
+{
+    const int row = indexOfId(id);
+    if (row < 0 || emoji.isEmpty() || actorId.isEmpty())
+        return;
+    QJsonObject obj = m_msgs[row].reactions.isObject() ? m_msgs[row].reactions.toObject() : QJsonObject{};
+    QJsonArray arr = obj.value(emoji).toArray();
+    QJsonArray next;
+    bool present = false;
+    for (const QJsonValue &v : arr) {
+        const QString s = v.toString();
+        if (s == actorId) {
+            present = true;
+            if (!added)
+                continue;
+        }
+        next.append(v);
+    }
+    if (added && !present)
+        next.append(actorId);
+    if (next.isEmpty())
+        obj.remove(emoji);
+    else
+        obj.insert(emoji, next);
+    m_msgs[row].reactions = obj;
+    emit dataChanged(index(row), index(row), {ReactionsTextRole, ReactionsRole});
+}
+
+bool MessageModel::hasUserReaction(const QString &id, const QString &emoji, const QString &actorId) const
+{
+    const int row = indexOfId(id);
+    if (row < 0 || !m_msgs[row].reactions.isObject())
+        return false;
+    const QJsonArray arr = m_msgs[row].reactions.toObject().value(emoji).toArray();
+    for (const QJsonValue &v : arr) {
+        const QString s = v.toString();
+        if ((!actorId.isEmpty() && s == actorId) || s == u"user"_s)
+            return true;
+    }
+    return false;
+}
+
+void MessageModel::setPinnedIds(const QSet<QString> &ids)
+{
+    m_pinnedIds = ids;
+    if (!m_msgs.isEmpty())
+        emit dataChanged(index(0), index(int(m_msgs.size()) - 1), {PinnedRole});
+}
+
+void MessageModel::setPinned(const QString &id, bool pinned)
+{
+    if (id.isEmpty())
+        return;
+    if (pinned)
+        m_pinnedIds.insert(id);
+    else
+        m_pinnedIds.remove(id);
+    const int row = indexOfId(id);
+    if (row >= 0)
+        emit dataChanged(index(row), index(row), {PinnedRole});
+}
+
+void MessageModel::setCurrentUser(const QString &uid)
+{
+    if (m_currentUser == uid)
+        return;
+    m_currentUser = uid;
+    if (!m_msgs.isEmpty())
+        emit dataChanged(index(0), index(int(m_msgs.size()) - 1), {ReactionsRole});
 }
 
 void MessageModel::setDisplayNames(QHash<QString, QString> names)

@@ -398,6 +398,20 @@ QVariantList segments(const QString &content)
     return out;
 }
 
+QString plainPreview(const QString &raw)
+{
+    QString s = raw;
+    static const QRegularExpression linkRe(uR"(\[([^\]]+)\]\([^)]+\))"_s);
+    static const QRegularExpression fenceRe(uR"(```[^\n]*)"_s);
+    static const QRegularExpression linePrefixRe(uR"((^|\n)\s*(#{1,6}\s+|[-*+]\s+|\d+\.\s+|>\s*))"_s);
+    static const QRegularExpression emphasisRe(uR"(\*\*|__|~~|`)"_s);
+    s.replace(linkRe, u"\\1"_s);
+    s.replace(fenceRe, u" "_s);
+    s.replace(linePrefixRe, u" "_s);
+    s.replace(emphasisRe, QString());
+    return s.simplified();
+}
+
 bool isLongText(const QString &content)
 {
     return content.size() > 1800 || content.count(u'\n') > 24;

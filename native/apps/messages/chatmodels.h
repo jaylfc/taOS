@@ -9,6 +9,7 @@
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QSet>
 #include <QVariantList>
 
 namespace Taos::Messages {
@@ -95,7 +96,8 @@ public:
     enum Role {
         IdRole = Qt::UserRole + 1, AuthorIdRole, AuthorNameRole, AuthorTypeRole, OwnRole, ContentRole, PartsRole,
         StateRole, ErrorRole, TimeTextRole, FullTimeRole, GroupStartRole, GroupEndRole, DayLabelRole, DividerRole, DeletedRole,
-        EditedRole, LongRole, ExpandedRole, ReactionsTextRole, ReplyCountRole, CreatedAtRole, LocalRole
+        EditedRole, LongRole, ExpandedRole, ReactionsTextRole, ReactionsRole, ReplyCountRole, CreatedAtRole, LocalRole,
+        PinnedRole, ParentIdRole, ReplyAuthorRole, ReplyPreviewRole
     };
     explicit MessageModel(QObject *parent = nullptr) : QAbstractListModel(parent) {}
     int rowCount(const QModelIndex &p = {}) const override { return p.isValid() ? 0 : int(m_msgs.size()); }
@@ -123,6 +125,12 @@ public:
     void applyEdit(const QString &id, const QJsonObject &frame);
     void markDeleted(const QString &id, double at);
     void setReactions(const QString &id, const QJsonValue &r);
+    void applyReactionDelta(const QString &id, const QString &emoji, const QString &actorId, bool added);
+    bool hasUserReaction(const QString &id, const QString &emoji, const QString &actorId) const;
+    void setPinnedIds(const QSet<QString> &ids);
+    void setPinned(const QString &id, bool pinned);
+    bool isPinned(const QString &id) const { return m_pinnedIds.contains(id); }
+    void setCurrentUser(const QString &uid);
     void setDisplayNames(QHash<QString, QString> names);
     void setDividerAt(const QString &id) { m_dividerId = id; refreshAll(); }
     Q_INVOKABLE void toggleExpanded(const QString &id);
@@ -143,6 +151,8 @@ private:
     void refreshAround(int row);
     QList<Msg> m_msgs;
     QHash<QString, QString> m_names;
+    QSet<QString> m_pinnedIds;
+    QString m_currentUser;
     QString m_dividerId;
 };
 

@@ -121,6 +121,7 @@ void ChatEngine::fetchUser()
         if (id != m_userId || admin != m_isAdmin) {
             m_userId = id;
             m_isAdmin = admin;
+            m_messageModel.setCurrentUser(m_userId);
             Q_EMIT userChanged();
             // lastLine shows "You: " once the person's own id is known
             rebuildChannels();
@@ -547,6 +548,9 @@ void ChatEngine::openChannel(const QString &id)
     m_pageShown = false;
     clearPendingAttachments();
     setAttachmentNotice(QString());
+    cancelReply();
+    cancelEdit();
+    setMessageActionError(QString());
     m_messageModel.clear();
     m_typing.clear();
     m_hasOlder = false;
@@ -564,6 +568,7 @@ void ChatEngine::openChannel(const QString &id)
         fetchUnread();
     else
         fetchMessages();
+    fetchPins(id);
     rebuildChannels();
 }
 
@@ -977,6 +982,8 @@ void ChatEngine::send(const QString &text)
     }
     if (t.isEmpty() && wireAtts.isEmpty())
         return;
+    const QString replyThread = m_replyToId;
+    cancelReply();
     clearPendingAttachments();
     setAttachmentNotice(QString());
     const QString local = u"local-%1"_s.arg(++m_localSeq);
@@ -989,6 +996,7 @@ void ChatEngine::send(const QString &text)
     m.state = u"sending"_s;
     m.createdAt = double(nowMs()) / 1000.0;
     m.own = true;
+    m.threadId = replyThread;
     m.attachments = localAtts.isEmpty() ? QJsonValue() : QJsonValue(localAtts);
     m.parts = MessageModel::partsFor(t, {}, m.attachments, true);
     m.isLong = isLongText(t);
@@ -1006,16 +1014,18 @@ void ChatEngine::send(const QString &text)
         m_watchActivity = nowMs();
     }
     Q_EMIT messageAppended(true);
-    sendLocal(local, t, wireAtts);
+    sendLocal(local, t, wireAtts, replyThread);
 }
 
-void ChatEngine::sendLocal(const QString &localId, const QString &text, const QJsonArray &attachments)
+void ChatEngine::sendLocal(const QString &localId, const QString &text, const QJsonArray &attachments, const QString &threadId)
 {
     const int seq = m_openSeq;
     const QString channel = m_selected;
     QJsonObject args{{u"channel_id"_s, channel}, {u"content"_s, text}};
     if (!attachments.isEmpty())
         args.insert(u"attachments"_s, attachments);
+    if (!threadId.isEmpty())
+        args.insert(u"thread_id"_s, threadId);
     client()->call(u"chat.send"_s, args)
         ->then(this, [this, seq, localId](const Taos::Result &r) {
             if (seq != m_openSeq)
@@ -1049,6 +1059,7 @@ void ChatEngine::retry(const QString &localId)
     if (row < 0)
         return;
     const QString text = m_messageModel.msgs()[row].content;
+    const QString threadId = m_messageModel.msgs()[row].threadId;
     QJsonArray wireAtts;
     const QJsonValue av = m_messageModel.msgs()[row].attachments;
     if (av.isArray()) {
@@ -1060,7 +1071,7 @@ void ChatEngine::retry(const QString &localId)
     }
     m_messageModel.setSending(localId);
     setSendError(QString());
-    sendLocal(localId, text, wireAtts);
+    sendLocal(localId, text, wireAtts, threadId);
 }
 
 void ChatEngine::discard(const QString &localId)
@@ -1163,6 +1174,24 @@ void ChatEngine::onFrame(const QJsonObject &f)
     }
     if (type == u"reaction_update"_s) {
         m_messageModel.setReactions(f.value(u"message_id"_s).toString(), f.value(u"reactions"_s));
+    } else if (type == u"reaction_added"_s) {
+        m_messageModel.applyReactionDelta(
+            f.value(u"message_id"_s).toString(),
+            f.value(u"emoji"_s).toString(),
+            f.value(u"author_id"_s).toString(),
+            true);
+    } else if (type == u"reaction_removed"_s) {
+        m_messageModel.applyReactionDelta(
+            f.value(u"message_id"_s).toString(),
+            f.value(u"emoji"_s).toString(),
+            f.value(u"author_id"_s).toString(),
+            false);
+    } else if (type == u"pin"_s) {
+        if (f.value(u"channel_id"_s).toString() == m_selected)
+            m_messageModel.setPinned(f.value(u"message_id"_s).toString(), true);
+    } else if (type == u"unpin"_s) {
+        if (f.value(u"channel_id"_s).toString() == m_selected)
+            m_messageModel.setPinned(f.value(u"message_id"_s).toString(), false);
     } else if (type == u"message_edit"_s) {
         m_messageModel.applyEdit(f.value(u"message_id"_s).toString(), f);
     } else if (type == u"message_delete"_s) {

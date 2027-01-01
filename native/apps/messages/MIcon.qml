@@ -21,7 +21,14 @@ Item {
         "at": "M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0z M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8",
         "refresh": "M21 12a9 9 0 1 1-3-6.7L21 8 M21 3v5h-5",
         "bot": "M12 8V4H8 M4 8h16v12H4z M2 14h2 M20 14h2 M15 13v2 M9 13v2",
-        "x": "M18 6 6 18 M6 6l12 12"
+        "x": "M18 6 6 18 M6 6l12 12",
+        "reply": "M9 17 4 12l5-5 M20 18v-2a4 4 0 0 0-4-4H4",
+        "edit": "M12 20h9 M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z",
+        "pin": "M12 17v5 M9 10.8V6a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v4.8l2 2.2H7z",
+        "smile": "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z M8 14s1.5 2 4 2 4-2 4-2 M9 9h.01 M15 9h.01",
+        "more": "M5 11a1 1 0 1 0 0 2a1 1 0 1 0 0-2 M12 11a1 1 0 1 0 0 2a1 1 0 1 0 0-2 M19 11a1 1 0 1 0 0 2a1 1 0 1 0 0-2",
+        "trash": "M3 6h18 M8 6V4h8v2 M6 6l1 14h10l1-14",
+        "unread": "M4 6h16v12H4z M4 7l8 6 8-6"
     })
     Shape {
         // centred like Glyph: a button's contentItem stretches this item
