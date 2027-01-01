@@ -5,6 +5,7 @@
 #include <QDesktopServices>
 #include <QJsonArray>
 #include <QProcess>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QUrl>
 #include <QtQml/qqml.h>
@@ -194,6 +195,15 @@ bool AgentProxy::lessThan(const QModelIndex &l, const QModelIndex &r) const
         if (c != 0)
             return c < 0;
     }
+    if (!m_group) {
+        // Match server _sort_key: (position is None, position or 0, shown_name.casefold(), agent_id).
+        const QVariant pl = src(l.row(), "position"), pr = src(r.row(), "position");
+        const bool hasPl = pl.isValid() && !pl.isNull(), hasPr = pr.isValid() && !pr.isNull();
+        if (hasPl != hasPr)
+            return hasPl;
+        if (hasPl && pl.toInt() != pr.toInt())
+            return pl.toInt() < pr.toInt();
+    }
     auto title = [this](int row) {
         const QString s = src(row, "shown_name").toString();
         if (!s.isEmpty())
@@ -204,13 +214,15 @@ bool AgentProxy::lessThan(const QModelIndex &l, const QModelIndex &r) const
     const int c = title(l.row()).compare(title(r.row()), Qt::CaseInsensitive);
     if (c != 0)
         return c < 0;
-    return src(l.row(), "name").toString() < src(r.row(), "name").toString();
+    return src(l.row(), "id").toString() < src(r.row(), "id").toString();
 }
 
 // ---- AgentDirectory --------------------------------------------------------------
 
-AgentDirectory::AgentDirectory(QObject *parent) : QObject(parent), m_proxy(new AgentProxy(this))
+AgentDirectory::AgentDirectory(QObject *parent)
+    : QObject(parent), m_proxy(new AgentProxy(this)), m_flatModel(new AgentListModel(this))
 {
+    m_notGroupedCollapsed = QSettings(u"taos"_s, u"taos-agents"_s).value(u"notGroupedCollapsed"_s, false).toBool();
     m_poll.setInterval(5000);
     connect(&m_poll, &QTimer::timeout, this, [this] {
         if (m_running && !m_loading)
@@ -285,9 +297,10 @@ void AgentDirectory::ensureQuery()
         if (m_running)
             m_stream->start();
     }
-    connect(m_proxy, &QAbstractItemModel::rowsInserted, this, &AgentDirectory::viewChanged);
-    connect(m_proxy, &QAbstractItemModel::rowsRemoved, this, &AgentDirectory::viewChanged);
-    connect(m_proxy, &QAbstractItemModel::modelReset, this, &AgentDirectory::viewChanged);
+    connect(m_proxy, &QAbstractItemModel::rowsInserted, this, [this] { rebuildFlatModel(); Q_EMIT viewChanged(); });
+    connect(m_proxy, &QAbstractItemModel::rowsRemoved, this, [this] { rebuildFlatModel(); Q_EMIT viewChanged(); });
+    connect(m_proxy, &QAbstractItemModel::modelReset, this, [this] { rebuildFlatModel(); Q_EMIT viewChanged(); });
+    connect(m_proxy, &QAbstractItemModel::dataChanged, this, [this] { rebuildFlatModel(); });
 }
 
 void AgentDirectory::fetchDirectory()
@@ -346,6 +359,12 @@ void AgentDirectory::refresh()
 
 void AgentDirectory::onLoaded(const QJsonObject &obj, int fetchSeq)
 {
+    // Drop stale directory reads that started before our last completed write whole.
+    if (fetchSeq > 0 && fetchSeq <= m_lastWriteFetchSeq) {
+        if (m_running && !m_viewWriteInFlight && m_viewWriteQueue.isEmpty())
+            fetchDirectory();
+        return;
+    }
     if (m_machines)
         m_machines->refresh(); // a rename shows with the next list
     const QJsonArray incomplete = obj.value(u"incomplete"_s).toArray();
@@ -357,16 +376,20 @@ void AgentDirectory::onLoaded(const QJsonObject &obj, int fetchSeq)
     }
     if (!missing.isEmpty() && m_hasCompleteList) {
         // Keep the last complete list when one store cannot be read.
+        m_incomplete = true;
         m_errorKind = u"incomplete"_s;
         m_errorText = tr("Agent list is incomplete (missing: %1). Showing the last complete list.").arg(missing.join(u", "_s));
         Q_EMIT stateChanged();
         return;
     }
     m_fallback = obj.value(u"fallback"_s).toBool(false);
+    if (obj.contains(u"revision"_s))
+        m_viewRevision = obj.value(u"revision"_s).toInt();
+    m_incomplete = !missing.isEmpty();
     m_hiddenCount = obj.value(u"hidden_count"_s).toInt();
     m_otherOwnersCount = obj.value(u"other_owners_count"_s).toInt();
     // Parse view labels once so each agent row can hold resolved label objects alongside raw labelIds.
-    m_allLabels.clear();
+    QVariantList nextLabels;
     m_labelUsage.clear();
     QHash<int, QJsonObject> labelsById;
     for (const QJsonValue &lv : obj.value(u"labels"_s).toArray()) {
@@ -377,16 +400,18 @@ void AgentDirectory::onLoaded(const QJsonObject &obj, int fetchSeq)
         const QString ltext = lo.value(u"text"_s).toString();
         const QString lcol = lo.value(u"colour"_s).toString();
         const QString tone = lcol.isEmpty() ? u"grey"_s : lcol;
-        m_allLabels.append(QVariantMap{{u"id"_s, lid},
-                                       {u"text"_s, ltext},
-                                       {u"colour"_s, lcol},
-                                       {u"tone"_s, tone},
-                                       {u"position"_s, lo.value(u"position"_s).toInt()}});
+        nextLabels.append(QVariantMap{{u"id"_s, lid},
+                                      {u"text"_s, ltext},
+                                      {u"colour"_s, lcol},
+                                      {u"tone"_s, tone},
+                                      {u"position"_s, lo.value(u"position"_s).toInt()}});
         labelsById.insert(lid, QJsonObject{{u"id"_s, lid},
                                            {u"text"_s, ltext},
                                            {u"colour"_s, lcol},
                                            {u"tone"_s, tone}});
     }
+    const bool labelsChanged = (nextLabels != m_allLabels);
+    m_allLabels = std::move(nextLabels);
     const QJsonArray raw = obj.value(u"agents"_s).toArray();
     // Pass 1: reserve "taos-agent" and every deployed agent's name (even hidden) so outside handles cannot collide.
     QSet<QString> usedNames = {u"taos-agent"_s};
@@ -502,16 +527,61 @@ void AgentDirectory::onLoaded(const QJsonObject &obj, int fetchSeq)
     // Retire optimistic m_wantedLabels entries only after a fetch started AFTER the last PATCH finished.
     for (auto it = m_wantedLabels.begin(); it != m_wantedLabels.end(); ) {
         const QString aid = it.key();
-        if (!m_labelPatchInFlight.value(aid, false) && !m_queuedLabels.contains(aid)
-            && fetchSeq > m_wantedLabelSeq.value(aid, 0)) {
+        bool busy = false;
+        for (const ViewWriteOp &queued : m_viewWriteQueue) {
+            if (queued.isLabelPatch && queued.labelAgentId == aid) {
+                busy = true;
+                break;
+            }
+        }
+        if (!busy && !m_viewWriteInFlight && fetchSeq > m_wantedLabelSeq.value(aid, 0)) {
             m_wantedLabelSeq.remove(aid);
             it = m_wantedLabels.erase(it);
         } else {
             ++it;
         }
     }
+    // Parse groups (sorted by position, id) and count visible non-hidden, non-taos agents per group.
+    if (!m_wantedLayout.active) {
+        QHash<int, int> groupCounts;
+        for (const QJsonValue &rv : normalized) {
+            const QJsonObject ro = rv.toObject();
+            const QString rid = ro.value(u"id"_s).toString();
+            if (rid == u"taos-agent"_s || ro.value(u"name"_s).toString() == u"taos-agent"_s)
+                continue;
+            const int gid = ro.value(u"group_id"_s).toInt(0);
+            if (gid > 0)
+                groupCounts[gid] = groupCounts.value(gid, 0) + 1;
+        }
+        QList<QVariantMap> parsedGroups;
+        for (const QJsonValue &gv : obj.value(u"groups"_s).toArray()) {
+            const QJsonObject go = gv.toObject();
+            const int gid = go.value(u"id"_s).toInt();
+            if (gid <= 0)
+                continue;
+            parsedGroups.append(QVariantMap{
+                {u"id"_s, gid},
+                {u"name"_s, go.value(u"name"_s).toString()},
+                {u"colour"_s, go.value(u"colour"_s).toString()},
+                {u"position"_s, go.value(u"position"_s).toInt()},
+                {u"collapsed"_s, go.value(u"collapsed"_s).toBool(false)},
+                {u"count"_s, groupCounts.value(gid, 0)},
+            });
+        }
+        std::sort(parsedGroups.begin(), parsedGroups.end(), [](const QVariantMap &a, const QVariantMap &b) {
+            const int pa = a.value(u"position"_s).toInt();
+            const int pb = b.value(u"position"_s).toInt();
+            if (pa != pb)
+                return pa < pb;
+            return a.value(u"id"_s).toInt() < b.value(u"id"_s).toInt();
+        });
+        m_groups.clear();
+        for (const QVariantMap &g : parsedGroups)
+            m_groups.append(g);
+    }
     if (m_model)
         m_model->setRows(normalized);
+    rebuildFlatModel();
     m_loaded = true;
     if (!missing.isEmpty()) {
         m_errorKind = u"incomplete"_s;
@@ -522,6 +592,8 @@ void AgentDirectory::onLoaded(const QJsonObject &obj, int fetchSeq)
         m_errorKind.clear();
     }
     ++m_revision;
+    if (labelsChanged)
+        Q_EMIT labelsCatalogChanged();
     Q_EMIT stateChanged();
     if (filterCleared)
         Q_EMIT filterChanged();
@@ -614,6 +686,17 @@ void AgentDirectory::setGroupByDevice(bool on)
         return;
     m_group = on;
     m_proxy->setGroupByDevice(on);
+    rebuildFlatModel();
+    Q_EMIT viewChanged();
+}
+
+void AgentDirectory::setNotGroupedCollapsed(bool on)
+{
+    if (m_notGroupedCollapsed == on)
+        return;
+    m_notGroupedCollapsed = on;
+    QSettings(u"taos"_s, u"taos-agents"_s).setValue(u"notGroupedCollapsed"_s, on);
+    rebuildFlatModel();
     Q_EMIT viewChanged();
 }
 

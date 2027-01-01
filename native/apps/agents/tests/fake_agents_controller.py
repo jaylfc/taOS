@@ -47,6 +47,10 @@ def seed():
     fc.state["outside_agents"] = []
     fc.state["view_labels"] = []
     fc.state["view_next_label_id"] = 1
+    fc.state["view_groups"] = []
+    fc.state["view_next_group_id"] = 1
+    fc.state["view_group_ids"] = {}
+    fc.state["view_positions"] = {}
     fc.state["view_agent_labels"] = {}
     fc.state["view_hidden_ids"] = set()
     fc.state["view_shown_names"] = {}
@@ -56,6 +60,8 @@ def seed():
     fc.state["view_fail"] = 0
     fc.state["view_fail_patch"] = False
     fc.state["view_delay_ms"] = 0
+    fc.state["dir_delay_ms"] = 0
+    fc.state["bump_rev_on_next_patch"] = False
     fc.state["moods"] = {}
     fc.state["agent_rows"] = [
         agent("researcher", "Researcher", "openclaw", "qwen3-8b", vectors=1204),
@@ -104,9 +110,12 @@ def _all_visible_ids(st):
 
 def _view_snapshot(st):
     labels = [dict(l) for l in st.get("view_labels", [])]
+    groups = sorted([dict(g) for g in st.get("view_groups", [])], key=lambda g: (g.get("position", 0), g.get("id", 0)))
     hidden_ids = set(st.get("view_hidden_ids") or set())
     shown_map = st.get("view_shown_names") or {}
     colour_map = st.get("view_colours") or {}
+    gid_map = st.get("view_group_ids") or {}
+    pos_map = st.get("view_positions") or {}
     al_map = st.get("view_agent_labels") or {}
     agents = []
     for a in st.get("agent_rows", []):
@@ -120,8 +129,8 @@ def _view_snapshot(st):
             renamed=bool(stored),
             colour=colour_map.get(cid, ""),
             labels=list(al_map.get(cid, [])),
-            group_id=None,
-            position=None,
+            group_id=gid_map.get(cid),
+            position=pos_map.get(cid),
             hidden=(cid in hidden_ids),
         ))
     for ext in st.get("outside_agents", []):
@@ -135,16 +144,16 @@ def _view_snapshot(st):
             renamed=bool(stored),
             colour=colour_map.get(cid, ""),
             labels=list(al_map.get(cid, [])),
-            group_id=None,
-            position=None,
+            group_id=gid_map.get(cid),
+            position=pos_map.get(cid),
             hidden=(cid in hidden_ids),
         ))
     return dict(
         revision=int(st.get("view_revision", 1)),
         agents=agents,
-        groups=[],
+        groups=groups,
         labels=labels,
-        incomplete=[],
+        incomplete=list(st.get("directory_incomplete") or []),
     )
 
 
@@ -161,6 +170,10 @@ class H(fc.H):
             return self.send_json(st.get("agents_calls", []))
         if path == "/__fake/view_patches":
             return self.send_json(st.get("view_patches", []))
+        if path == "/__fake/view_snapshot":
+            return self.send_json(_view_snapshot(st))
+        if path == "/api/agents/view":
+            return self.send_json(_view_snapshot(st))
         if path == "/auth/me" and self.headers.get("Authorization", "") == "":
             return self.send_json({"user": {"id": "usr_1", "username": "alex", "is_admin": bool(st.get("admin"))}})
         if path == "/api/agents/working":
@@ -169,6 +182,8 @@ class H(fc.H):
         if path == "/api/agents" and st.get("list_fail"):
             return self.send_json({"detail": "forbidden"}, st["list_fail"])
         if path == "/api/agents/directory":
+            if st.get("dir_delay_ms"):
+                time.sleep(int(st["dir_delay_ms"]) / 1000.0)
             if st.get("directory_404"):
                 return self.send_json({"detail": "not found"}, 404)
             if st.get("directory_status"):
@@ -187,6 +202,8 @@ class H(fc.H):
             hidden_ids = set(st.get("view_hidden_ids") or set())
             shown_map = st.get("view_shown_names") or {}
             colour_map = st.get("view_colours") or {}
+            gid_map = st.get("view_group_ids") or {}
+            pos_map = st.get("view_positions") or {}
             al_map = st.get("view_agent_labels") or {}
             rows = []
             hidden_count = 0
@@ -220,8 +237,8 @@ class H(fc.H):
                     shown_name=shown,
                     colour=colour_map.get(cid, ""),
                     labels=list(al_map.get(cid, [])),
-                    group_id=None,
-                    position=None,
+                    group_id=gid_map.get(cid),
+                    position=pos_map.get(cid),
                     hidden=is_hidden,
                 ))
             for ext in st.get("outside_agents", []):
@@ -237,11 +254,15 @@ class H(fc.H):
                     row["colour"] = colour_map[cid]
                 if cid in al_map:
                     row["labels"] = list(al_map[cid])
+                if cid in gid_map:
+                    row["group_id"] = gid_map[cid]
+                if cid in pos_map:
+                    row["position"] = pos_map[cid]
                 rows.append(row)
             explicit_hc = int(st.get("directory_hidden_count", 0))
             return self.send_json(dict(
                 agents=rows,
-                groups=[],
+                groups=sorted([dict(g) for g in st.get("view_groups", [])], key=lambda g: (g.get("position", 0), g.get("id", 0))),
                 labels=[dict(l) for l in st.get("view_labels", [])],
                 revision=int(st.get("view_revision", 1)),
                 hidden_count=max(hidden_count, explicit_hc),
@@ -277,6 +298,35 @@ class H(fc.H):
     def r_POST(self, path, q):
         st = fc.state
         parts = path.strip("/").split("/")
+        if path == "/api/agents/view/groups":
+            body = self.body()
+            st.setdefault("view_patches", []).append(dict(method="POST", path=path, body=body))
+            if st.get("view_delay_ms"):
+                time.sleep(int(st["view_delay_ms"]) / 1000.0)
+            if st.get("view_fail"):
+                return self.send_json({"detail": "view error"}, st["view_fail"])
+            name = str(body.get("name") or "").strip()
+            colour = str(body.get("colour") or "")
+            members = list(body.get("agents") or [])
+            if not name or len(name) > 24:
+                return self.send_json({"detail": "group name invalid"}, 400)
+            if colour not in _VALID_COLOURS:
+                return self.send_json({"detail": "colour invalid"}, 400)
+            visible = _all_visible_ids(st)
+            if any(aid not in visible for aid in members):
+                if st.get("directory_incomplete"):
+                    return self.send_json({"detail": "agent list is incomplete; try again"}, 503)
+                return self.send_json({"detail": "not found"}, 404)
+            existing_max = max((int(g.get("id", 0)) for g in st.get("view_groups", [])), default=0)
+            gid = max(int(st.get("view_next_group_id", 1)), existing_max + 1)
+            st["view_next_group_id"] = gid + 1
+            st.setdefault("view_groups", []).append(dict(id=gid, name=name, colour=colour, position=len(st.get("view_groups", [])), collapsed=False))
+            for idx, aid in enumerate(members):
+                st.setdefault("view_group_ids", {})[aid] = gid
+                st.setdefault("view_positions", {})[aid] = idx
+            st["view_revision"] = int(st.get("view_revision", 1)) + 1
+            _emit_view_changed(st["view_revision"])
+            return self.send_json(_view_snapshot(st))
         if path == "/api/agents/view/labels":
             body = self.body()
             st.setdefault("view_patches", []).append(dict(method="POST", path=path, body=body))
@@ -322,6 +372,62 @@ class H(fc.H):
             return self.send_json(dict(success=True))
         return super().r_POST(path, q)
 
+    def do_PUT(self):
+        self.route("PUT")
+
+    def r_PUT(self, path, q):
+        st = fc.state
+        body = self.body()
+        st.setdefault("view_patches", []).append(dict(method="PUT", path=path, body=body))
+        if path == "/api/agents/view/layout":
+            if st.get("view_delay_ms"):
+                time.sleep(int(st["view_delay_ms"]) / 1000.0)
+            if st.get("view_fail"):
+                return self.send_json({"detail": "view error"}, st["view_fail"])
+            if st.get("directory_incomplete"):
+                return self.send_json({"detail": "agent list is incomplete; try again before saving layout"}, 503)
+            expected = int(body.get("revision", -1))
+            current = int(st.get("view_revision", 1))
+            if expected != current:
+                return self.send_json({"error": "stale revision", "current": _view_snapshot(st)}, 409)
+            req_groups = list(body.get("groups") or [])
+            req_ungrouped = list(body.get("ungrouped") or [])
+            owned = {g["id"]: g for g in st.get("view_groups", [])}
+            seen_groups = set()
+            ordered = []
+            agent_group = {}
+            for g in req_groups:
+                gid = int(g.get("id", 0))
+                if gid in seen_groups:
+                    return self.send_json({"detail": "duplicate group id in layout"}, 400)
+                if gid not in owned:
+                    return self.send_json({"detail": "group not found"}, 404)
+                seen_groups.add(gid)
+                members = list(g.get("agents") or [])
+                if len(set(members)) != len(members):
+                    return self.send_json({"detail": "duplicate agent in a group"}, 400)
+                for aid in members:
+                    agent_group[aid] = gid
+                ordered.extend(members)
+            ordered.extend(req_ungrouped)
+            if len(set(ordered)) != len(ordered):
+                return self.send_json({"detail": "agent named more than once"}, 400)
+            visible = _all_visible_ids(st)
+            if any(aid not in visible for aid in ordered):
+                return self.send_json({"detail": "unknown agent"}, 400)
+            named_ids = [int(g["id"]) for g in req_groups]
+            pos = 0
+            for gid in named_ids + [g["id"] for g in sorted(owned.values(), key=lambda x: (x["position"], x["id"])) if g["id"] not in seen_groups]:
+                owned[gid]["position"] = pos
+                pos += 1
+            for idx, aid in enumerate(ordered):
+                st.setdefault("view_group_ids", {})[aid] = agent_group.get(aid)
+                st.setdefault("view_positions", {})[aid] = idx
+            st["view_revision"] = current + 1
+            _emit_view_changed(st["view_revision"])
+            return self.send_json(_view_snapshot(st))
+        return self.send_json({"detail": "not found"}, 404)
+
     def do_PATCH(self):
         self.route("PATCH")
 
@@ -333,6 +439,9 @@ class H(fc.H):
         st.setdefault("view_patches", []).append(dict(method="PATCH", path=path, body=body))
         if st.get("view_delay_ms"):
             time.sleep(int(st["view_delay_ms"]) / 1000.0)
+        if st.get("bump_rev_on_next_patch"):
+            st["bump_rev_on_next_patch"] = False
+            st["view_revision"] = int(st.get("view_revision", 1)) + 1
         if st.get("view_fail"):
             return self.send_json({"detail": "view error"}, st["view_fail"])
         if st.get("view_fail_patch"):
@@ -377,6 +486,29 @@ class H(fc.H):
                 st["view_revision"] = int(st.get("view_revision", 1)) + 1
                 _emit_view_changed(st["view_revision"])
             return self.send_json(_view_snapshot(st))
+        if parts[:4] == ["api", "agents", "view", "groups"] and len(parts) == 5:
+            try:
+                gid = int(parts[4])
+            except ValueError:
+                return self.send_json({"detail": "not found"}, 404)
+            target = next((g for g in st.get("view_groups", []) if g["id"] == gid), None)
+            if target is None:
+                return self.send_json({"detail": "not found"}, 404)
+            if "name" in body and body["name"] is not None:
+                n = str(body["name"]).strip()
+                if not n or len(n) > 24:
+                    return self.send_json({"detail": "group name invalid"}, 400)
+                target["name"] = n
+            if "colour" in body and body["colour"] is not None:
+                c = str(body["colour"])
+                if c not in _VALID_COLOURS:
+                    return self.send_json({"detail": "colour invalid"}, 400)
+                target["colour"] = c
+            if "collapsed" in body and body["collapsed"] is not None:
+                target["collapsed"] = bool(body["collapsed"])
+            st["view_revision"] = int(st.get("view_revision", 1)) + 1
+            _emit_view_changed(st["view_revision"])
+            return self.send_json(_view_snapshot(st))
         if parts[:4] == ["api", "agents", "view", "labels"] and len(parts) == 5:
             try:
                 lid = int(parts[4])
@@ -406,6 +538,22 @@ class H(fc.H):
         st.setdefault("view_patches", []).append(dict(method="DELETE", path=path, body=None))
         if st.get("view_fail"):
             return self.send_json({"detail": "view error"}, st["view_fail"])
+        if parts[:4] == ["api", "agents", "view", "groups"] and len(parts) == 5:
+            try:
+                gid = int(parts[4])
+            except ValueError:
+                return self.send_json({"detail": "not found"}, 404)
+            before = len(st.get("view_groups", []))
+            st["view_groups"] = [g for g in st.get("view_groups", []) if g["id"] != gid]
+            if len(st["view_groups"]) == before:
+                return self.send_json({"detail": "not found"}, 404)
+            gid_map = st.get("view_group_ids") or {}
+            for aid in list(gid_map.keys()):
+                if gid_map[aid] == gid:
+                    gid_map[aid] = None
+            st["view_revision"] = int(st.get("view_revision", 1)) + 1
+            _emit_view_changed(st["view_revision"])
+            return self.send_json(_view_snapshot(st))
         if parts[:4] == ["api", "agents", "view", "labels"] and len(parts) == 5:
             try:
                 lid = int(parts[4])
@@ -432,6 +580,8 @@ def control(self, verb, path):
         return self.send_json(fc.state.get("agents_calls", []))
     if path == "/__fake/view_patches":
         return self.send_json(fc.state.get("view_patches", []))
+    if path == "/__fake/view_snapshot":
+        return self.send_json(_view_snapshot(fc.state))
     body = self.body()
     handled = False
     with fc.lock:
@@ -444,9 +594,19 @@ def control(self, verb, path):
                   "directory_hidden_count", "directory_other_owners_count",
                   "directory_hidden_names", "outside_agents",
                   "view_labels", "view_agent_labels", "view_shown_names", "view_fail",
-                  "view_fail_patch", "view_delay_ms"):
+                  "view_fail_patch", "view_delay_ms", "dir_delay_ms",
+                  "bump_rev_on_next_patch",
+                  "view_groups", "view_group_ids", "view_positions", "view_revision"):
             if k in body:
                 fc.state[k] = body[k]; handled = True
+        if body.get("external_reorder"):
+            ext = body["external_reorder"]
+            for idx, aid in enumerate(ext.get("ungrouped") or []):
+                fc.state.setdefault("view_group_ids", {})[aid] = None
+                fc.state.setdefault("view_positions", {})[aid] = idx
+            fc.state["view_revision"] = int(fc.state.get("view_revision", 1)) + 1
+            _emit_view_changed(fc.state["view_revision"])
+            handled = True
         if "sitting" in body:
             fc.set_sitting(body["sitting"]); handled = True
         if body.get("untold"):  # the controller could not tell its own id for the rows

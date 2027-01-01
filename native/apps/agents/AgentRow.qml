@@ -14,6 +14,7 @@ PersonRow {
     property string deviceKind: ""
     property string deviceReach: ""
     property string ownerName: ""
+    property string colourName: ""
     property var agentLabels: []
 
     readonly property string words: {
@@ -25,6 +26,7 @@ PersonRow {
     }
 
     personKey: agentName
+    agentColor: colourName !== "" ? Look.hue(colourName) : "transparent"
     wrapWords: true
     status: errorText !== "" ? qsTr("Action failed. %1").arg(words) : words
     problem: agentState === "error" || errorText !== ""

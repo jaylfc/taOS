@@ -92,6 +92,7 @@ Item {
         "bolt": "M13 2 3 14h9l-1 8 10-12h-9l1-8z",
         "sliders": "M4 21v-7 M4 10V3 M12 21v-9 M12 8V3 M20 21v-5 M20 12V3 M1 14h6 M9 8h6 M17 16h6",
         "arrow-up": "M12 19V5 m-7 7 7-7 7 7",
+        "arrow-down": "M12 5v14 m-7-7 7 7 7-7",
         "minimize": "M4 14h6v6 M20 10h-6V4 M14 10l7-7 M3 21l7-7",
         "maximize": "M15 3h6v6 M9 21H3v-6 M21 3l-7 7 M3 21l7-7",
         "panel-right": "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M15 3v18",

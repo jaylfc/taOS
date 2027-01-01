@@ -184,7 +184,7 @@ private Q_SLOTS:
 
         QTest::mouseClick(m_win, Qt::RightButton, {}, at);
         QVERIFY(opened());
-        QCOMPARE(ids(), (QStringList{u"open"_s, u"rename"_s, u"labels"_s, u"hide"_s, u"pause"_s, u"restart"_s, u"stop"_s}));
+        QCOMPARE(ids(), (QStringList{u"open"_s, u"rename"_s, u"group"_s, u"labels"_s, u"colour"_s, u"moveUp"_s, u"moveDown"_s, u"hide"_s, u"pause"_s, u"restart"_s, u"stop"_s}));
         QVERIFY(away());
 
         std::unique_ptr<QPointingDevice> finger(QTest::createTouchDevice());
