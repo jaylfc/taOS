@@ -1,0 +1,271 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include <QColor>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QQmlPropertyMap>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QTest>
+
+#include "agentdirectory.h"
+#include "apphost.h"
+
+using namespace Qt::StringLiterals;
+using namespace Taos::Apps;
+
+static QQuickItem *findByName(QQuickItem *root, const QString &name)
+{
+    if (!root)
+        return nullptr;
+    if (root->objectName() == name)
+        return root;
+    for (QQuickItem *c : root->childItems()) {
+        if (auto *hit = findByName(c, name))
+            return hit;
+    }
+    return nullptr;
+}
+
+template <typename Pred>
+static bool waitFor(Pred &&pred, int ms = 6000)
+{
+    QElapsedTimer t;
+    t.start();
+    while (t.elapsed() < ms) {
+        if (pred())
+            return true;
+        QTest::qWait(25);
+    }
+    return pred();
+}
+
+class TstAgentsDirectory : public QObject
+{
+    Q_OBJECT
+    FakeHost *m_fake = nullptr;
+    AppHost *m_host = nullptr;
+    AgentDirectory *m_dir = nullptr;
+    QQuickWindow *m_win = nullptr;
+    QQmlPropertyMap m_lightStyle;
+
+    QJsonObject outsideAgent(const QString &shownName = u"Helper"_s) const
+    {
+        return QJsonObject{
+            {u"id"_s, u"ext-helper-01"_s},
+            {u"canonical_id"_s, u"ext-helper-01"_s},
+            {u"name"_s, u""_s},
+            {u"handle"_s, u"@helper"_s},
+            {u"display_name"_s, u"Helper"_s},
+            {u"shown_name"_s, shownName},
+            {u"framework"_s, u"claude-code"_s},
+            {u"origin"_s, u"external-selfjoin"_s},
+            {u"deployed"_s, false},
+            {u"status"_s, u"active"_s},
+            {u"state"_s, u"idle"_s},
+            {u"actions"_s, QJsonArray{}},
+            {u"picture"_s, u""_s},
+            {u"labels"_s, QJsonArray{}},
+            {u"colour"_s, u""_s},
+            {u"group_id"_s, QJsonValue::Null},
+            {u"position"_s, QJsonValue::Null},
+            {u"hidden"_s, false},
+        };
+    }
+
+    void teardown()
+    {
+        if (m_dir)
+            m_dir->setRunning(false);
+        m_win = nullptr;
+        delete m_dir;
+        m_dir = nullptr;
+        delete m_host;
+        m_host = nullptr;
+    }
+
+    void startEngine(const QJsonObject &extraConfig = {})
+    {
+        teardown();
+        m_fake->config({{u"agents"_s, u"seed"_s}});
+        QJsonObject cfg{{u"admin"_s, true},
+                        {u"directory_404"_s, false},
+                        {u"directory_status"_s, 0},
+                        {u"directory_incomplete"_s, QJsonArray{}},
+                        {u"directory_hidden_count"_s, 0},
+                        {u"directory_other_owners_count"_s, 0},
+                        {u"outside_agents"_s, QJsonArray{outsideAgent()}}};
+        for (auto it = extraConfig.begin(); it != extraConfig.end(); ++it)
+            cfg.insert(it.key(), it.value());
+        m_fake->config(cfg);
+        m_host = new AppHost(m_fake->url(), u"alex"_s, u"hunter2-secret-pw"_s, u"my.taos.agents"_s);
+        if (qEnvironmentVariable("TAOS_THEME_VARIANT") == u"light"_s) {
+            if (m_lightStyle.isEmpty()) {
+                const std::pair<const char *, const char *> colours[] = {
+                    {"ground", "#F6F7F9"}, {"surface", "#FFFFFF"}, {"raised", "#ECEEF2"}, {"text", "#1A1D23"}, {"textSecondary", "#5A6270"},
+                    {"textTertiary", "#6A7280"}, {"accent", "#2F6FDB"}, {"accentText", "#FFFFFF"}, {"focusRing", "#2F6FDB"},
+                    {"danger", "#C44A42"}, {"warning", "#B07A1A"}, {"ok", "#1E8E54"}, {"live", "#2F6FDB"}, {"hairline", "#14000000"},
+                    {"stroke", "#14000000"}, {"scrim", "#331A1D23"}, {"scrollbar", "#401A1D23"}, {"selection", "#292F6FDB"},
+                    {"series1", "#2F6FDB"}, {"series2", "#801A1D23"}, {"track", "#141A1D23"}, {"glassTint", "#85FFFFFF"},
+                    {"glassStroke", "#3D1A1D23"}, {"glassVeil", "#40FFFFFF"}, {"glassHighlight", "#38FFFFFF"}};
+                for (const auto &[name, value] : colours)
+                    m_lightStyle.insert(QString::fromLatin1(name), QColor(QString::fromLatin1(value)));
+                m_lightStyle.insert(u"dark"_s, false);
+                m_lightStyle.insert(u"blurRadius"_s, 64.0);
+                m_lightStyle.insert(u"reduceMotion"_s, true);
+                m_lightStyle.insert(u"windowButtons"_s, u"left"_s);
+            }
+            m_host->setStyle(&m_lightStyle);
+        }
+        QVERIFY(m_host->waitSignedIn());
+        m_dir = new AgentDirectory;
+        m_dir->setSession(&m_host->session());
+        m_dir->setRunning(true);
+    }
+
+    void startWindow(const QString &variant, int w, int h, const QJsonObject &extraConfig = {})
+    {
+        qputenv("TAOS_THEME", "graphite");
+        qputenv("TAOS_THEME_VARIANT", variant.toUtf8());
+        startEngine(extraConfig);
+        m_win = m_host->load(u"qrc:/my.taos.agents/Main.qml"_s);
+        QVERIFY(m_win != nullptr);
+        m_win->resize(w, h);
+    }
+
+private Q_SLOTS:
+    void initTestCase()
+    {
+        m_fake = new FakeHost;
+        QVERIFY(m_fake->ok());
+    }
+
+    void cleanupTestCase()
+    {
+        teardown();
+        delete m_fake;
+        m_fake = nullptr;
+    }
+
+    void cleanup()
+    {
+        teardown();
+    }
+
+    void deployed_and_outside_listed_and_outside_has_no_lifecycle_buttons()
+    {
+        startWindow(u"dark"_s, 1000, 680, {
+            {u"directory_hidden_count"_s, 2},
+            {u"directory_other_owners_count"_s, 3},
+        });
+        QVERIFY(waitFor([this] { return m_dir->loaded() && m_dir->totalCount() == 6; }));
+        QVERIFY(m_dir->agent(u"helper"_s).value(u"deployed"_s).toBool() == false);
+        QCOMPARE(m_dir->hiddenCount(), 2);
+        QCOMPARE(m_dir->otherOwnersCount(), 3);
+        const QVariantMap ext = m_dir->agent(u"helper"_s);
+        QVERIFY(!ext.isEmpty());
+        QCOMPARE(ext.value(u"deployed"_s).toBool(), false);
+        QVERIFY(ext.value(u"actions"_s).toList().isEmpty());
+
+        QQuickItem *extRow = nullptr;
+        QVERIFY(waitFor([&] {
+            extRow = findItem(m_win->contentItem(), [](QQuickItem *i) {
+                return i->property("agentName").toString() == u"helper"_s && i->isVisible();
+            });
+            return extRow != nullptr;
+        }));
+        QCOMPARE(extRow->property("status").toString(), u"Idle"_s);
+        QMetaObject::invokeMethod(extRow, "clicked");
+        QVERIFY(waitFor([&] {
+            auto *st = findByName(m_win->contentItem(), u"detailState"_s);
+            return st && st->property("text").toString() == u"Idle"_s;
+        }));
+        QVERIFY(findByName(m_win->contentItem(), u"action_start"_s) == nullptr);
+        QVERIFY(findByName(m_win->contentItem(), u"action_stop"_s) == nullptr);
+        QVERIFY(findByName(m_win->contentItem(), u"action_restart"_s) == nullptr);
+    }
+
+    void directory_404_falls_back_to_agents_list()
+    {
+        startEngine({{u"directory_404"_s, true}});
+        QVERIFY(waitFor([this] { return m_dir->loaded() && m_dir->totalCount() == 5; }));
+        QCOMPARE(m_dir->errorText(), QString());
+        QCOMPARE(m_dir->errorKind(), QString());
+    }
+
+    void incomplete_keeps_last_loaded_list()
+    {
+        startEngine();
+        QVERIFY(waitFor([this] { return m_dir->loaded() && m_dir->totalCount() == 6; }));
+        m_fake->config({{u"directory_incomplete"_s, QJsonArray{u"registry"_s}}});
+        m_dir->refresh();
+        QVERIFY(waitFor([this] { return m_dir->errorKind() == u"incomplete"_s; }));
+        QCOMPARE(m_dir->totalCount(), 6);
+    }
+
+    void status_401_and_503_do_not_fall_back()
+    {
+        for (int code : {401, 503}) {
+            startEngine({{u"directory_status"_s, code}});
+            QVERIFY(waitFor([this] { return !m_dir->errorKind().isEmpty(); }));
+            QVERIFY(!m_dir->errorText().isEmpty());
+            QCOMPARE(m_dir->totalCount(), 0);
+            if (code == 401)
+                QCOMPARE(m_dir->errorKind(), u"unauthenticated"_s);
+            else
+                QCOMPARE(m_dir->errorKind(), u"server"_s);
+        }
+    }
+
+    void view_changed_event_refreshes_shown_name()
+    {
+        startEngine();
+        QVERIFY(waitFor([this] { return m_dir->loaded() && m_dir->totalCount() == 6; }));
+        m_fake->config({
+            {u"outside_agents"_s, QJsonArray{outsideAgent(u"Renamed Helper"_s)}},
+        });
+        m_fake->config({{u"push"_s, QJsonObject{{u"kind"_s, u"agents.view.changed"_s}}}});
+        QVERIFY(waitFor([this] {
+            return m_dir->agent(u"helper"_s).value(u"shown_name"_s).toString() == u"Renamed Helper"_s;
+        }));
+    }
+
+    void capture_5a_shots()
+    {
+        const QString outDir = qEnvironmentVariable("AGENTS_5A_SHOTS_DIR");
+        if (outDir.isEmpty())
+            QSKIP("AGENTS_5A_SHOTS_DIR not set");
+        QDir().mkpath(outDir);
+        const QString variant = qEnvironmentVariable("TAOS_THEME_VARIANT", u"dark"_s);
+        startWindow(variant, 1000, 680);
+        QVERIFY(waitFor([this] { return m_dir->loaded() && m_dir->totalCount() == 6; }));
+        QQuickItem *extRow = nullptr;
+        QVERIFY(waitFor([&] {
+            extRow = findItem(m_win->contentItem(), [](QQuickItem *i) {
+                return i->property("agentName").toString() == u"helper"_s && i->isVisible();
+            });
+            return extRow != nullptr;
+        }));
+        QMetaObject::invokeMethod(extRow, "clicked");
+        QVERIFY(waitFor([&] {
+            auto *st = findByName(m_win->contentItem(), u"detailState"_s);
+            return st && st->property("text").toString() == u"Idle"_s;
+        }));
+        QTest::qWait(250);
+        QVERIFY(m_win->grabWindow().save(outDir + u"/desktop-outside-%1.png"_s.arg(variant)));
+
+        startWindow(variant, 393, 873);
+        QVERIFY(waitFor([this] { return m_dir->loaded() && m_dir->totalCount() == 6; }));
+        QVERIFY(waitFor([&] {
+            return findItem(m_win->contentItem(), [](QQuickItem *i) {
+                return i->property("agentName").toString() == u"helper"_s && i->isVisible();
+            }) != nullptr;
+        }));
+        QTest::qWait(250);
+        QVERIFY(m_win->grabWindow().save(outDir + u"/phone-list-%1.png"_s.arg(variant)));
+    }
+};
+
+QTEST_MAIN(TstAgentsDirectory)
+#include "tst_agents_directory.moc"

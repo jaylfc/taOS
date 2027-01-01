@@ -350,3 +350,103 @@ async fn a_refused_cluster_list_makes_remote_devices_unknown_not_failed() {
         ("pixel", "unknown", "")
     );
 }
+
+#[tokio::test]
+async fn directory_returns_deployed_and_outside_agents() {
+    let (server, client) = signed_in().await;
+    Mock::given(method("GET"))
+        .and(path("/api/agents/directory"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "agents": [
+                {
+                    "id": "dep-1",
+                    "canonical_id": "dep-1",
+                    "name": "researcher",
+                    "display_name": "Researcher",
+                    "shown_name": "Researcher",
+                    "deployed": true,
+                    "state": "running",
+                    "actions": ["start", "stop", "restart"]
+                },
+                {
+                    "id": "ext-1",
+                    "canonical_id": "ext-1",
+                    "name": "",
+                    "handle": "@helper",
+                    "display_name": "Helper",
+                    "shown_name": "My Helper",
+                    "deployed": false,
+                    "state": "idle",
+                    "actions": []
+                }
+            ],
+            "groups": [],
+            "labels": [],
+            "revision": 3,
+            "hidden_count": 1,
+            "other_owners_count": 2,
+            "unresolved_count": 0,
+            "incomplete": []
+        })))
+        .mount(&server)
+        .await;
+    let res = client
+        .agents()
+        .directory(false, false, false)
+        .await
+        .expect("directory");
+    assert_eq!(res["hidden_count"], 1);
+    assert_eq!(res["other_owners_count"], 2);
+    assert_eq!(res["agents"].as_array().unwrap().len(), 2);
+    assert_eq!(res["agents"][1]["shown_name"], "My Helper");
+    assert_eq!(res["agents"][1]["deployed"], false);
+}
+
+#[tokio::test]
+async fn directory_falls_back_to_list_on_404() {
+    let (server, client) = signed_in().await;
+    Mock::given(method("GET"))
+        .and(path("/api/agents/directory"))
+        .respond_with(
+            ResponseTemplate::new(404)
+                .set_body_raw(r#"{"detail":"not found"}"#, "application/json"),
+        )
+        .mount(&server)
+        .await;
+    get_fixture(&server, "/api/agents", "agents_list.json").await;
+    let res = client
+        .agents()
+        .directory(false, false, false)
+        .await
+        .expect("fallback");
+    assert_eq!(res["fallback"], true);
+    let agents = res["agents"].as_array().unwrap();
+    assert!(!agents.is_empty());
+    assert_eq!(agents[0]["deployed"], true);
+    assert!(agents[0]["shown_name"].as_str().is_some());
+}
+
+#[tokio::test]
+async fn directory_does_not_fall_back_on_401_or_503() {
+    for code in [401u16, 503u16] {
+        let (server, client) = signed_in().await;
+        Mock::given(method("GET"))
+            .and(path("/api/agents/directory"))
+            .respond_with(
+                ResponseTemplate::new(code)
+                    .set_body_raw(r#"{"detail":"boom"}"#, "application/json"),
+            )
+            .mount(&server)
+            .await;
+        let err = client
+            .agents()
+            .directory(false, false, false)
+            .await
+            .expect_err("must not fall back");
+        if code == 401 {
+            assert!(matches!(err, taos_client::Error::Unauthenticated { .. }));
+        } else {
+            assert!(matches!(err, taos_client::Error::Server { status: 503, .. }));
+        }
+    }
+}

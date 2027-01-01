@@ -8,6 +8,9 @@ QtObject {
     function stateLabel(s) {
         switch (s) {
         case "running": return qsTr("Running")
+        case "online": return qsTr("Online")
+        case "idle": return qsTr("Idle")
+        case "offline": return qsTr("Offline")
         case "paused": return qsTr("Paused")
         case "stopped": return qsTr("Stopped")
         case "error": return qsTr("Error")

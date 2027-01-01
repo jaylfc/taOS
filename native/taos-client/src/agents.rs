@@ -398,6 +398,161 @@ impl Agents {
         Ok(agents)
     }
 
+    /// `GET /api/agents/directory`, enriched with live container/worker state
+    /// for deployed agents. On HTTP 404 (older controller), falls back to
+    /// `list(with_owners)` wrapped in the same directory JSON shape with
+    /// `"fallback": true`. 401 and 503 are returned directly without fallback.
+    pub async fn directory(
+        &self,
+        with_owners: bool,
+        include_hidden: bool,
+        include_archived: bool,
+    ) -> Result<serde_json::Value> {
+        let mut req = Req::get("/api/agents/directory");
+        if include_hidden {
+            req = req.query("include_hidden", "true");
+        }
+        if include_archived {
+            req = req.query("include", "archived");
+        }
+        let (dir_res, live, owners, workers) = tokio::join!(
+            self.client.json::<serde_json::Value>(req),
+            self.containers_best_effort(),
+            self.owners_best_effort(with_owners),
+            self.workers_best_effort()
+        );
+        match dir_res {
+            Ok(mut val) => {
+                if let Some(arr) = val
+                    .get_mut("agents")
+                    .and_then(serde_json::Value::as_array_mut)
+                {
+                    for row in arr.iter_mut() {
+                        let Some(obj) = row.as_object_mut() else {
+                            continue;
+                        };
+                        let deployed = obj
+                            .get("deployed")
+                            .and_then(serde_json::Value::as_bool)
+                            .unwrap_or(false);
+                        let name = obj
+                            .get("name")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                        if deployed && !name.is_empty() {
+                            if let Some(c) = live.get(&name) {
+                                let stored_status: StoredStatus = obj
+                                    .get("state")
+                                    .cloned()
+                                    .and_then(|v| serde_json::from_value(v).ok())
+                                    .unwrap_or_default();
+                                let paused = obj
+                                    .get("paused")
+                                    .and_then(serde_json::Value::as_bool)
+                                    .unwrap_or(false);
+                                let mut tmp = Agent {
+                                    name: name.clone(),
+                                    status: stored_status,
+                                    paused,
+                                    protected: obj
+                                        .get("protected")
+                                        .and_then(serde_json::Value::as_bool)
+                                        .unwrap_or(false),
+                                    ..Agent::default()
+                                };
+                                tmp.apply_live(Some(c));
+                                obj.insert(
+                                    "state".into(),
+                                    serde_json::to_value(&tmp.state).unwrap_or_default(),
+                                );
+                                obj.insert("frozen".into(), serde_json::Value::Bool(tmp.frozen));
+                                obj.insert(
+                                    "actions".into(),
+                                    serde_json::to_value(&tmp.actions).unwrap_or_default(),
+                                );
+                                obj.insert(
+                                    "container".into(),
+                                    serde_json::to_value(&tmp.container).unwrap_or_default(),
+                                );
+                            }
+                            let remote = obj
+                                .get("machine")
+                                .and_then(serde_json::Value::as_str)
+                                .unwrap_or("");
+                            let ids: Identity = serde_json::from_value(serde_json::Value::Object(obj.clone()))
+                                .unwrap_or_default();
+                            let dev = device_of(remote, &ids, &workers);
+                            obj.insert(
+                                "device".into(),
+                                serde_json::to_value(&dev).unwrap_or_default(),
+                            );
+                        }
+                        if with_owners && !obj.contains_key("owner_id") {
+                            let cid = obj
+                                .get("canonical_id")
+                                .or_else(|| obj.get("id"))
+                                .and_then(serde_json::Value::as_str)
+                                .unwrap_or("");
+                            if let Some(owner) = owners.get(cid) {
+                                obj.insert(
+                                    "owner_id".into(),
+                                    serde_json::Value::String(owner.clone()),
+                                );
+                            }
+                        }
+                    }
+                }
+                Ok(val)
+            }
+            Err(crate::Error::NotFound { .. }) => {
+                let agents = self.list(with_owners).await?;
+                let wrapped: Vec<serde_json::Value> = agents
+                    .into_iter()
+                    .map(|a| {
+                        let id = if !a.registry_canonical_id.is_empty() {
+                            a.registry_canonical_id.clone()
+                        } else {
+                            format!("config:{}", a.name)
+                        };
+                        let shown = a.display().to_string();
+                        let mut v = serde_json::to_value(&a).unwrap_or(serde_json::json!({}));
+                        if let Some(obj) = v.as_object_mut() {
+                            obj.insert("id".into(), serde_json::Value::String(id.clone()));
+                            obj.insert("canonical_id".into(), serde_json::Value::String(id));
+                            obj.insert("deployed".into(), serde_json::Value::Bool(true));
+                            obj.insert("shown_name".into(), serde_json::Value::String(shown));
+                            obj.insert("hidden".into(), serde_json::Value::Bool(false));
+                            obj.entry("colour".to_string())
+                                .or_insert_with(|| serde_json::Value::String(String::new()));
+                            obj.entry("labels".to_string())
+                                .or_insert_with(|| serde_json::json!([]));
+                            if !obj.contains_key("actions") {
+                                obj.insert(
+                                    "actions".into(),
+                                    serde_json::json!(["start", "stop", "restart"]),
+                                );
+                            }
+                        }
+                        v
+                    })
+                    .collect();
+                Ok(serde_json::json!({
+                    "agents": wrapped,
+                    "groups": [],
+                    "labels": [],
+                    "revision": 0,
+                    "hidden_count": 0,
+                    "other_owners_count": 0,
+                    "unresolved_count": 0,
+                    "incomplete": [],
+                    "fallback": true,
+                }))
+            }
+            Err(e) => Err(e),
+        }
+    }
+
     /// `GET /api/agents/{name}` plus the live container. 403 for a caller that
     /// neither owns the agent nor is an admin; 404 when it does not exist.
     pub async fn get(&self, name: &str) -> Result<Agent> {

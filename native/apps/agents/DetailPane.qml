@@ -18,12 +18,12 @@ Item {
     // re-evaluated when the rows change
     readonly property var a: { dir.revision; return isTaos ? dir.taosAgent : dir.agent(agentName) }
     readonly property bool present: isTaos ? true : (a && a.name !== undefined)
-    readonly property string title: isTaos ? qsTr("taOS Agent") : (a.display_name ? a.display_name : agentName)
+    readonly property string title: isTaos ? qsTr("taOS Agent") : (a.shown_name ? a.shown_name : (a.display_name ? a.display_name : agentName))
     readonly property string agentState: isTaos ? "running" : (a.state ? a.state : "")
     readonly property var device: (a && a.device) ? a.device : ({})
     readonly property string busy: { dir.revision; return dir.busyAction(agentName) }
     readonly property string failure: { dir.revision; return dir.actionError(agentName) }
-    readonly property var actions: (!isTaos && a && a.actions) ? a.actions : []
+    readonly property var actions: (!isTaos && a && a.deployed !== false && a.actions) ? a.actions : []
     property string confirming: ""
 
     onAgentNameChanged: {
