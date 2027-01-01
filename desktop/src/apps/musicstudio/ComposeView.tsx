@@ -1,4 +1,4 @@
-import { Loader2, Play, Sparkles } from "lucide-react";
+import { Loader2, Music2, Play, Sparkles } from "lucide-react";
 
 const STYLE_CHIPS = ["Lo-fi", "Cinematic", "House", "Ambient", "Drum and bass", "Hip-hop"];
 
@@ -21,6 +21,9 @@ export interface ComposeViewProps {
   needsBackend: boolean;
   onGenerate: () => void;
   onOpenStore: () => void;
+  /** Bring a composed track into the current song. Absent when the host has
+   *  no song to import into; the button is then not rendered. */
+  onImport?: (track: ComposedTrack) => void;
 }
 
 export function ComposeView({
@@ -35,6 +38,7 @@ export function ComposeView({
   needsBackend,
   onGenerate,
   onOpenStore,
+  onImport,
 }: ComposeViewProps) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -120,7 +124,7 @@ export function ComposeView({
           })}
         </div>
 
-        <div className="flex w-full max-w-[660px] flex-col gap-[11px]">
+        <div className="@container flex w-full max-w-[660px] flex-col gap-[11px]">
           {results.length === 0 && !generating && (
             <p className="text-center text-[12.5px] text-shell-text-tertiary">
               Generated tracks will appear here.
@@ -129,10 +133,10 @@ export function ComposeView({
           {results.map((result) => (
             <div
               key={result.id}
-              className="flex cursor-pointer items-center gap-3.5 rounded-[14px] border border-shell-border bg-shell-surface px-[15px] py-[13px] hover:bg-shell-surface-active"
+              className="flex cursor-pointer flex-wrap items-center gap-3.5 rounded-[14px] border border-shell-border bg-shell-surface px-[15px] py-[13px] hover:bg-shell-surface-active"
             >
               <div
-                className="flex h-[38px] w-[38px] flex-none items-center justify-center rounded-[11px] text-white"
+                className="hidden h-[38px] w-[38px] flex-none items-center justify-center rounded-[11px] text-white @lg:flex"
                 style={{ background: "linear-gradient(135deg, var(--color-accent-strong, #a9b0c2), var(--color-accent, #8b92a3))" }}
               >
                 <Play size={16} fill="currentColor" />
@@ -146,6 +150,21 @@ export function ComposeView({
               <span className="whitespace-nowrap text-[11px] text-shell-text-tertiary">
                 {result.duration}s
               </span>
+
+              {onImport && (
+                <button
+                  type="button"
+                  aria-label={`Add ${result.prompt} to song`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onImport(result);
+                  }}
+                  className="flex h-11 w-full flex-none items-center justify-center gap-1.5 rounded-lg border border-shell-border bg-shell-surface-active px-2.5 text-[13px] font-bold text-shell-text hover:bg-shell-surface-hover @lg:h-auto @lg:w-auto @lg:py-1.5 @lg:text-[11.5px]"
+                >
+                  <Music2 size={13} />
+                  Add to song
+                </button>
+              )}
             </div>
           ))}
         </div>
