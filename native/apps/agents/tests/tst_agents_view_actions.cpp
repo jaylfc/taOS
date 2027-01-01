@@ -116,7 +116,15 @@ static QJsonObject serverAgent(const QString &fakeUrl, const QString &agentId)
 
 static void clickItem(QQuickWindow *win, QQuickItem *item)
 {
-    const QPointF pt = item->mapToScene(QPointF(item->width() / 2.0, item->height() / 2.0));
+    // A sheet that is still being laid out moves its rows: click only once the item holds still.
+    const auto centre = [item] { return item->mapToScene(QPointF(item->width() / 2.0, item->height() / 2.0)); };
+    QPointF pt = centre();
+    for (int still = 0, tries = 0; still < 2 && tries < 100; ++tries) {
+        QTest::qWait(10);
+        const QPointF now = centre();
+        still = now == pt ? still + 1 : 0;
+        pt = now;
+    }
     QTest::mouseClick(win, Qt::LeftButton, Qt::NoModifier, pt.toPoint());
 }
 
