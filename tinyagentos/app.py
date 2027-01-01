@@ -1021,10 +1021,10 @@ def create_app(data_dir: Path | None = None, catalog_dir: Path | None = None) ->
         # Give every ownerless config/imported agent a registry owner (the
         # install owner) so its per-agent token has a user. Idempotent.
         try:
-            from tinyagentos.migrations.agent_owner import assign_ownerless_agents
-            _assigned = await assign_ownerless_agents(config, agent_registry_store, auth_manager, view_store=agent_view_store)
-            if _assigned and config.config_path and config.config_path.exists():
-                await save_config_locked(config, config.config_path)
+            from tinyagentos.migrations.agent_owner import run_agent_owner_startup
+            await run_agent_owner_startup(
+                config, agent_registry_store, auth_manager, agent_view_store, save_config_locked,
+            )
         except Exception:
             logger.exception("agent_owner startup migration failed")
 

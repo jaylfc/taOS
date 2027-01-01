@@ -11,51 +11,25 @@ Idempotent: an agent whose registry row exists with an owner (whatever its
 status) is never touched, so a second run changes nothing. A row with an empty
 owner, as deploys wrote before they recorded the deployer, is given the
 install owner.
+
+After ``config.yaml`` is saved, ``rekey_config_agent_views`` moves any
+``agent_view`` and label rows still stored under ``config:<id or name>`` (or a
+replaced dangling canonical id) to the agent's saved ``registry_canonical_id``.
+Running it on every start makes view migration self-healing if a previous run
+failed to rekey, and running it only after the config save succeeds ensures a
+failed save never leaves views pointing at an unsaved id.
 """
 
 from __future__ import annotations
 
 import logging
 
-from fastapi.responses import JSONResponse
-
 logger = logging.getLogger(__name__)
 
 
-async def register_config_agent_for_request(
-    request, display_name: str, framework: str = "none",
-) -> tuple[str | None, JSONResponse | None]:
-    """Register a newly created or imported config agent in ``agent_registry``.
-
-    Returns ``(canonical_id, None)`` on success (or ``(None, None)`` when no
-    initialized registry is attached to ``request.app.state``), or
-    ``(None, error_response)`` when registration fails.
-    """
-    ar = getattr(request.app.state, "agent_registry", None)
-    if ar is None or getattr(ar, "_db", None) is None:
-        return None, None
-    user_id = getattr(request.state, "user_id", None) or ""
-    if not user_id:
-        auth_mgr = getattr(request.app.state, "auth", None)
-        owner = auth_mgr.get_primary_user() if auth_mgr is not None else None
-        user_id = (owner or {}).get("id") or ""
-    try:
-        rec = await ar.register(
-            framework=framework or "none",
-            display_name=display_name,
-            user_id=user_id,
-        )
-    except ValueError as e:
-        return None, JSONResponse({"error": str(e)}, status_code=400)
-    except Exception as e:
-        logger.exception("agent_registry.register(%s) failed", display_name)
-        return None, JSONResponse(
-            {"error": f"Could not register agent in registry: {e}"}, status_code=500,
-        )
-    return rec.get("canonical_id"), None
-
-
-async def assign_ownerless_agents(config, registry, auth_mgr, view_store=None) -> list[str]:
+async def assign_ownerless_agents(
+    config, registry, auth_mgr, *, rekey_map: dict[str, str] | None = None,
+) -> list[str]:
     """Return the names of the agents assigned to the install owner."""
     owner = auth_mgr.get_primary_user() if auth_mgr is not None else None
     if not owner or not owner.get("id"):
@@ -88,30 +62,62 @@ async def assign_ownerless_agents(config, registry, auth_mgr, view_store=None) -
             logger.exception("agent_owner migration: could not register %r", name)
             continue
         new_cid = row["canonical_id"]
-        old_keys: list[str] = []
-        if cid:
-            old_keys.append(str(cid))
-        cfg_id = str(agent.get("id") or agent.get("name") or "").strip()
-        if cfg_id:
-            old_keys.append(f"config:{cfg_id}")
+        if cid and rekey_map is not None:
+            rekey_map[str(cid)] = new_cid
         agent["registry_canonical_id"] = new_cid
-        if view_store is not None and getattr(view_store, "_db", None) is not None:
-            for old_key in dict.fromkeys(old_keys):
-                try:
-                    moved = await view_store.rekey_agent(old_key, new_cid)
-                    if moved:
-                        logger.info(
-                            "agent_owner migration: rekeyed agent_view %r -> %r for %d user(s)",
-                            old_key, new_cid, moved,
-                        )
-                except Exception:  # noqa: BLE001 - view rekey must not block ownership assignment
-                    logger.exception(
-                        "agent_owner migration: could not rekey agent_view %r -> %r",
-                        old_key, new_cid,
-                    )
         assigned.append(name)
         logger.warning(
             "agent_owner migration: agent %r had no registry owner; assigned to the install owner (%s)",
             name, new_cid,
         )
+    return assigned
+
+
+async def rekey_config_agent_views(
+    config, view_store, extra_rekeys: dict[str, str] | None = None,
+) -> int:
+    """Move any legacy ``config:<id>`` (or replaced) view rows to each agent's canonical id.
+
+    Cheap on every startup: ``rekey_agent`` does a single read and returns 0
+    without writing when no legacy rows exist.
+    """
+    if view_store is None or getattr(view_store, "_db", None) is None:
+        return 0
+    pairs: list[tuple[str, str]] = []
+    if extra_rekeys:
+        pairs.extend(extra_rekeys.items())
+    for agent in config.agents:
+        if not isinstance(agent, dict):
+            continue
+        cid = str(agent.get("registry_canonical_id") or "").strip()
+        if not cid:
+            continue
+        cfg_id = str(agent.get("id") or agent.get("name") or "").strip()
+        if cfg_id:
+            pairs.append((f"config:{cfg_id}", cid))
+    total = 0
+    for old_key, new_cid in dict.fromkeys(pairs):
+        try:
+            moved = await view_store.rekey_agent(old_key, new_cid)
+            if moved:
+                total += moved
+                logger.info(
+                    "agent_owner migration: rekeyed agent_view %r -> %r for %d user(s)",
+                    old_key, new_cid, moved,
+                )
+        except Exception:  # noqa: BLE001 - next start will retry
+            logger.exception(
+                "agent_owner migration: could not rekey agent_view %r -> %r",
+                old_key, new_cid,
+            )
+    return total
+
+
+async def run_agent_owner_startup(config, registry, auth_mgr, view_store, save_fn) -> list[str]:
+    """Run ownership assignment, persist config, and only then rekey agent views."""
+    rekey_map: dict[str, str] = {}
+    assigned = await assign_ownerless_agents(config, registry, auth_mgr, rekey_map=rekey_map)
+    if assigned and config.config_path and config.config_path.exists():
+        await save_fn(config, config.config_path)
+    await rekey_config_agent_views(config, view_store, extra_rekeys=rekey_map)
     return assigned

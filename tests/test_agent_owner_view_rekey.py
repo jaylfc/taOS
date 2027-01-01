@@ -1,15 +1,20 @@
 """Tests for tsk-lfxusz: keep config-only agent IDs stable across restarts.
 
 Covers:
-1. Existing-DB migration: a config-only agent whose per-person view row
-   (shown_name, colour, group_id, position, hidden) and labels were saved
-   under ``config:<id>`` keeps all of them after ``assign_ownerless_agents``
-   assigns a canonical registry id, and a second startup is a no-op.
-2. Conflict-safe ``AgentViewStore.rekey_agent`` when the target id already has
+1. Existing-DB startup migration: ``run_agent_owner_startup`` assigns
+   canonical ids, saves config, and only then rekeys ``agent_view`` and
+   ``agent_view_agent_label`` rows (shown_name, colour, group_id, position,
+   hidden, labels) for all users; second startup is an idempotent no-op.
+2. Startup failure safety:
+   (a) ``rekey_agent`` raises on first start -> second start repairs it.
+   (b) ``save_fn`` raises -> views stay untouched under ``config:<id>``.
+3. Conflict-safe ``AgentViewStore.rekey_agent`` when the target id already has
    a view row or overlapping label for a user.
-3. Newly created (``POST /api/agents``) and imported (JSON and Hermes bundle)
-   config agents are registered in ``agent_registry`` immediately and carry
-   ``registry_canonical_id`` from birth.
+4. Newly created (``POST /api/agents``) and imported (JSON and Hermes bundle)
+   config agents are registered in ``agent_registry`` immediately with their
+   framework (``agent.get("framework") or "none"``), do not leak exception
+   details on 500, and roll back both ``config.agents`` and the registry row
+   if ``save_config_locked`` fails.
 """
 
 from __future__ import annotations
@@ -26,7 +31,7 @@ from httpx import ASGITransport, AsyncClient
 
 from tinyagentos.agent_registry_store import AgentRegistryStore
 from tinyagentos.agent_view_store import AgentViewStore
-from tinyagentos.migrations.agent_owner import assign_ownerless_agents
+from tinyagentos.migrations.agent_owner import run_agent_owner_startup
 from tinyagentos.routes import agent_import, agents as agents_route
 
 
@@ -47,15 +52,48 @@ def _auth_mgr(owner_id: str = "user-owner"):
     return SimpleNamespace(get_primary_user=lambda: {"id": owner_id})
 
 
-@pytest.mark.asyncio
-async def test_assign_ownerless_rekeys_existing_view_and_labels_across_restart(stores):
-    registry, view = stores
-    config = SimpleNamespace(
-        agents=[{"name": "helper", "display_name": "Helper", "host": "h1"}],
-        archived_agents=[],
-    )
+def _make_config(tmp_path, agents: list[dict]):
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text("agents: []\n", encoding="utf-8")
+    return SimpleNamespace(agents=agents, archived_agents=[], config_path=cfg_path)
 
-    # User A and User B both customized the config-only agent before restart.
+
+def _make_app(config, registry):
+    app = FastAPI()
+    app.include_router(agents_route.router)
+    app.state.config = config
+    app.state.agent_registry = registry
+    app.state.auth = _auth_mgr("owner-1")
+    app.state.channels = SimpleNamespace(add=AsyncMock())
+    app.state.relationships = SimpleNamespace(list_groups=AsyncMock(return_value=[]), add_member=AsyncMock())
+    app.dependency_overrides[agents_route.require_admin] = lambda: None
+
+    @app.middleware("http")
+    async def _attach_user(request, call_next):
+        request.state.user_id = "admin-1"
+        request.state.is_admin = True
+        return await call_next(request)
+
+    return app
+
+
+def _make_hermes_upload() -> UploadFile:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        info = tarfile.TarInfo("SOUL.md")
+        data = b"# Soul\n"
+        info.size = len(data)
+        tar.addfile(info, io.BytesIO(data))
+    buf.seek(0)
+    return UploadFile(file=buf, filename="profile.tar.gz")
+
+
+@pytest.mark.asyncio
+async def test_startup_rekeys_existing_view_and_labels_after_save(stores, tmp_path):
+    registry, view = stores
+    config = _make_config(tmp_path, [{"name": "helper", "display_name": "Helper", "host": "h1"}])
+    save_fn = AsyncMock()
+
     await view.create_group_with_members("user-a", "Work", "blue", [])
     grp_a_id = (await view.list_groups("user-a"))[0]["id"]
     lbl_1_id, _ = await view.create_label_and_bump("user-a", "urgent", "red")
@@ -75,16 +113,15 @@ async def test_assign_ownerless_rekeys_existing_view_and_labels_across_restart(s
     rev_a_before = await view.revision("user-a")
     rev_b_before = await view.revision("user-b")
 
-    assigned = await assign_ownerless_agents(config, registry, _auth_mgr("user-a"), view_store=view)
+    assigned = await run_agent_owner_startup(config, registry, _auth_mgr("user-a"), view, save_fn)
     assert assigned == ["helper"]
+    assert save_fn.await_count == 1
 
     cid = config.agents[0].get("registry_canonical_id")
     assert cid and not cid.startswith("config:")
     reg_row = await registry.get(cid)
-    assert reg_row is not None
-    assert reg_row["user_id"] == "user-a"
+    assert reg_row is not None and reg_row["user_id"] == "user-a"
 
-    # Both users' view rows and labels moved atomically to the canonical id.
     snap_a = await view.snapshot("user-a", [cid, "config:helper"])
     assert snap_a["revision"] == rev_a_before + 1
     assert [r["agent_id"] for r in snap_a["rows"]] == [cid]
@@ -104,12 +141,54 @@ async def test_assign_ownerless_rekeys_existing_view_and_labels_across_restart(s
     assert snap_b["rows"][0]["colour"] == "purple"
     assert snap_b["rows"][0]["hidden"] is True
 
-    # Simulated second restart: idempotent no-op.
-    assigned_again = await assign_ownerless_agents(config, registry, _auth_mgr("user-a"), view_store=view)
+    # Second startup: idempotent no-op.
+    assigned_again = await run_agent_owner_startup(config, registry, _auth_mgr("user-a"), view, save_fn)
     assert assigned_again == []
+    assert save_fn.await_count == 1
     assert config.agents[0]["registry_canonical_id"] == cid
     assert await view.revision("user-a") == rev_a_before + 1
     assert await view.revision("user-b") == rev_b_before + 1
+
+
+@pytest.mark.asyncio
+async def test_startup_rekey_failure_repairs_on_second_start(stores, tmp_path):
+    registry, view = stores
+    config = _make_config(tmp_path, [{"name": "helper", "display_name": "Helper", "host": "h1"}])
+    save_fn = AsyncMock()
+    await view.patch_agent("user-a", "config:helper", {"shown_name": "Saved Name", "colour": "green"}, None)
+
+    # First start: save succeeds, but rekey_agent raises.
+    with patch.object(view, "rekey_agent", new=AsyncMock(side_effect=RuntimeError("db busy"))):
+        assigned = await run_agent_owner_startup(config, registry, _auth_mgr("user-a"), view, save_fn)
+    assert assigned == ["helper"]
+    cid = config.agents[0]["registry_canonical_id"]
+    assert cid
+    snap_mid = await view.snapshot("user-a", [cid, "config:helper"])
+    assert [r["agent_id"] for r in snap_mid["rows"]] == ["config:helper"]
+
+    # Second start: agent already has cid, rekey_config_agent_views still runs and repairs it.
+    assigned_2 = await run_agent_owner_startup(config, registry, _auth_mgr("user-a"), view, save_fn)
+    assert assigned_2 == []
+    snap_after = await view.snapshot("user-a", [cid, "config:helper"])
+    assert [r["agent_id"] for r in snap_after["rows"]] == [cid]
+    assert snap_after["rows"][0]["shown_name"] == "Saved Name"
+    assert snap_after["rows"][0]["colour"] == "green"
+
+
+@pytest.mark.asyncio
+async def test_startup_save_failure_leaves_views_under_old_key(stores, tmp_path):
+    registry, view = stores
+    config = _make_config(tmp_path, [{"name": "helper", "display_name": "Helper", "host": "h1"}])
+    await view.patch_agent("user-a", "config:helper", {"shown_name": "Keep Me", "colour": "blue"}, None)
+
+    save_fn = AsyncMock(side_effect=OSError("disk full"))
+    with pytest.raises(OSError, match="disk full"):
+        await run_agent_owner_startup(config, registry, _auth_mgr("user-a"), view, save_fn)
+
+    cid = config.agents[0]["registry_canonical_id"]
+    snap = await view.snapshot("user-a", [cid, "config:helper"])
+    assert [r["agent_id"] for r in snap["rows"]] == ["config:helper"]
+    assert snap["rows"][0]["shown_name"] == "Keep Me"
 
 
 @pytest.mark.asyncio
@@ -133,26 +212,10 @@ async def test_rekey_agent_handles_existing_target_row_and_label_overlap(stores)
 
 
 @pytest.mark.asyncio
-async def test_add_agent_and_json_import_register_canonical_id(stores, tmp_path):
+async def test_add_agent_and_json_import_register_canonical_id_and_framework(stores, tmp_path):
     registry, _view = stores
-    config = SimpleNamespace(agents=[], archived_agents=[], config_path=tmp_path / "config.yaml")
-
-    app = FastAPI()
-    app.include_router(agents_route.router)
-    app.state.config = config
-    app.state.agent_registry = registry
-    app.state.auth = _auth_mgr("owner-1")
-    app.state.channels = SimpleNamespace(add=AsyncMock())
-    app.state.relationships = SimpleNamespace(list_groups=AsyncMock(return_value=[]), add_member=AsyncMock())
-
-    # Bypass admin auth dependency for focused route test; set request.state.user_id.
-    app.dependency_overrides[agents_route.require_admin] = lambda: None
-
-    @app.middleware("http")
-    async def _attach_user(request, call_next):
-        request.state.user_id = "admin-1"
-        request.state.is_admin = True
-        return await call_next(request)
+    config = _make_config(tmp_path, [])
+    app = _make_app(config, registry)
 
     with patch.object(agents_route, "save_config_locked", new=AsyncMock()):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -166,12 +229,13 @@ async def test_add_agent_and_json_import_register_canonical_id(stores, tmp_path)
             assert cid1
             reg1 = await registry.get(cid1)
             assert reg1 is not None and reg1["user_id"] == "admin-1"
+            assert reg1["framework"] == "none"
 
             r2 = await client.post(
                 "/api/agents/import",
                 json={
                     "version": 1,
-                    "agent": {"name": "Beta Bot", "host": "h2", "qmd_index": "beta"},
+                    "agent": {"name": "Beta Bot", "host": "h2", "qmd_index": "beta", "framework": "claude-code"},
                     "channels": [],
                     "groups": [],
                 },
@@ -182,21 +246,71 @@ async def test_add_agent_and_json_import_register_canonical_id(stores, tmp_path)
             assert cid2 and cid2 != cid1
             reg2 = await registry.get(cid2)
             assert reg2 is not None and reg2["user_id"] == "admin-1"
+            assert reg2["framework"] == "none"
 
 
 @pytest.mark.asyncio
-async def test_hermes_bundle_import_registers_canonical_id(stores, tmp_path):
+async def test_register_500_does_not_leak_exception_text(stores, tmp_path):
     registry, _view = stores
-    config = SimpleNamespace(agents=[], archived_agents=[], config_path=tmp_path / "config.yaml")
+    config = _make_config(tmp_path, [])
+    app = _make_app(config, registry)
 
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-        info = tarfile.TarInfo("SOUL.md")
-        data = b"# Soul\n"
-        info.size = len(data)
-        tar.addfile(info, io.BytesIO(data))
-    buf.seek(0)
-    upload = UploadFile(file=buf, filename="profile.tar.gz")
+    with patch.object(registry, "register", new=AsyncMock(side_effect=RuntimeError("secret-internal-dsn"))):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            r = await client.post(
+                "/api/agents",
+                json={"name": "Leak Check", "host": "h1", "qmd_index": "leak"},
+            )
+            assert r.status_code == 500
+            assert "secret-internal-dsn" not in r.text
+            assert config.agents == []
+
+
+@pytest.mark.asyncio
+async def test_add_agent_save_failure_rolls_back_registry_and_config(stores, tmp_path):
+    registry, _view = stores
+    config = _make_config(tmp_path, [])
+    app = _make_app(config, registry)
+
+    with patch.object(agents_route, "save_config_locked", new=AsyncMock(side_effect=OSError("disk full"))):
+        async with AsyncClient(transport=ASGITransport(app=app, raise_app_exceptions=False), base_url="http://test") as client:
+            r = await client.post(
+                "/api/agents",
+                json={"name": "Rollback Add", "host": "h1", "qmd_index": "rb"},
+            )
+            assert r.status_code == 500
+
+    assert config.agents == []
+    assert await registry.list_all() == []
+
+
+@pytest.mark.asyncio
+async def test_json_import_save_failure_rolls_back_registry_and_config(stores, tmp_path):
+    registry, _view = stores
+    config = _make_config(tmp_path, [])
+    app = _make_app(config, registry)
+
+    with patch.object(agents_route, "save_config_locked", new=AsyncMock(side_effect=OSError("disk full"))):
+        async with AsyncClient(transport=ASGITransport(app=app, raise_app_exceptions=False), base_url="http://test") as client:
+            r = await client.post(
+                "/api/agents/import",
+                json={
+                    "version": 1,
+                    "agent": {"name": "Rollback JSON", "host": "h2", "qmd_index": "rb"},
+                    "channels": [],
+                    "groups": [],
+                },
+            )
+            assert r.status_code == 500
+
+    assert config.agents == []
+    assert await registry.list_all() == []
+
+
+@pytest.mark.asyncio
+async def test_hermes_bundle_import_registers_canonical_id_and_rolls_back_on_save_error(stores, tmp_path):
+    registry, _view = stores
+    config = _make_config(tmp_path, [])
 
     req = SimpleNamespace(
         state=SimpleNamespace(user_id="admin-1", is_admin=True),
@@ -213,6 +327,7 @@ async def test_hermes_bundle_import_registers_canonical_id(stores, tmp_path):
         ),
     )
 
+    # Happy path
     with (
         patch.object(agent_import, "save_config_locked", new=AsyncMock()),
         patch("taosmd.agents.register_agent", return_value=None),
@@ -221,7 +336,7 @@ async def test_hermes_bundle_import_registers_canonical_id(stores, tmp_path):
         resp = await agent_import.import_hermes_agent(
             req,
             framework="hermes",
-            bundle=upload,
+            bundle=_make_hermes_upload(),
             name="Hermes Helper",
             model=None,
             secrets=None,
@@ -235,3 +350,21 @@ async def test_hermes_bundle_import_registers_canonical_id(stores, tmp_path):
     assert reg is not None
     assert reg["user_id"] == "admin-1"
     assert reg["framework"] == "hermes"
+
+    # Save failure path rolls back both config.agents and registry row
+    with (
+        patch.object(agent_import, "save_config_locked", new=AsyncMock(side_effect=OSError("disk full"))),
+        patch("taosmd.agents.register_agent", return_value=None),
+        pytest.raises(OSError, match="disk full"),
+    ):
+        await agent_import.import_hermes_agent(
+            req,
+            framework="hermes",
+            bundle=_make_hermes_upload(),
+            name="Hermes Rollback",
+            model=None,
+            secrets=None,
+        )
+
+    assert len(config.agents) == 1
+    assert [r["canonical_id"] for r in await registry.list_all()] == [cid]
