@@ -37,6 +37,7 @@ function RequestRow({
   name,
   status,
   icon,
+  dot = true,
   selected,
   onOpen,
 }: {
@@ -44,6 +45,7 @@ function RequestRow({
   name: string;
   status: string;
   icon: typeof ShieldQuestion;
+  dot?: boolean;
   selected: boolean;
   onOpen: () => void;
 }) {
@@ -56,13 +58,30 @@ function RequestRow({
         name={name}
         status={status}
         icon={icon}
-        dot
+        dot={dot}
         selected={selected}
         onClick={onOpen}
       />
       {node}
     </>
   );
+}
+
+function formatArchiveRequestStatus(item: EarlierItem): string {
+  const outcomeLabel =
+    item.outcome === "allowed"
+      ? "Allowed"
+      : item.outcome === "refused"
+        ? "Refused"
+        : item.outcome
+          ? item.outcome.charAt(0).toUpperCase() + item.outcome.slice(1)
+          : "";
+  const detail =
+    Array.isArray(item.granted) && item.granted.length > 0
+      ? item.granted.map(plainScopeLabel).join(", ")
+      : item.summary;
+  const when = item.decided_at ? relativeTime(new Date(item.decided_at * 1000).toISOString()) : "";
+  return [outcomeLabel, detail, when].filter(Boolean).join(" \u00B7 ");
 }
 
 export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
@@ -73,6 +92,7 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
   const [answeredFallback, setAnsweredFallback] = useState<Decision[]>([]);
   const [earlierArchive, setEarlierArchive] = useState<EarlierItem[] | null>(null);
   const [earlierCursor, setEarlierCursor] = useState<string | null>(null);
+  const [earlierReachedEnd, setEarlierReachedEnd] = useState(false);
   const [earlierLoadingMore, setEarlierLoadingMore] = useState(false);
   const [earlierPartialError, setEarlierPartialError] = useState(false);
   const [earlierLoadMoreError, setEarlierLoadMoreError] = useState(false);
@@ -83,9 +103,15 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
   const [failed, setFailed] = useState<Record<TabKey, boolean>>(NONE_FAILED);
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<Selected | null>(null);
+  // After an answer, or when the open entry went away, nothing is opened by
+  // itself: a second click must never land on somebody else's request.
   const [rest, setRest] = useState<"saved" | "gone" | null>(null);
   const latestSeq = useRef(0);
   const reloadEpoch = useRef(0);
+  const archiveSearchSeq = useRef(0);
+  const activeArchiveQuery = useRef("");
+  const earlierArchiveRef = useRef<EarlierItem[] | null>(null);
+  earlierArchiveRef.current = earlierArchive;
 
   const load = useCallback(async (opts?: { silent?: boolean }) => {
     const seq = ++latestSeq.current;
@@ -124,20 +150,30 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
       }
 
       // Unified Archive from GET /api/decisions/earlier (one source, newest-first).
-      // On silent refresh (live event / focus), merge page 1 into already-loaded pages.
+      // On silent refresh (live event / focus), merge page 1 into already-loaded pages
+      // without touching earlierCursor once pages are loaded (unless a >50-new gap forces replace).
       let earlierOk = false;
       let answeredOk = false;
       try {
-        const page = await fetchEarlierPage();
-        if (page && seq === latestSeq.current) {
+        const searchQ = activeArchiveQuery.current;
+        const page = await fetchEarlierPage({ q: searchQ || undefined });
+        if (page && seq === latestSeq.current && searchQ === activeArchiveQuery.current) {
           earlierOk = true;
           answeredOk = true;
           setEarlierPartialError(false);
-          setEarlierArchive((prev) =>
-            opts?.silent && prev && prev.length > 0 ? mergeEarlierPage1(prev, page.items) : page.items,
-          );
-          if (!opts?.silent) setEarlierCursor(page.nextCursor);
-          else setEarlierCursor((cur) => cur ?? page.nextCursor);
+          const prev = earlierArchiveRef.current;
+          if (opts?.silent && prev !== null) {
+            const merged = mergeEarlierPage1(prev, page.items);
+            setEarlierArchive(merged.items);
+            if (merged.replaced) {
+              setEarlierCursor(page.nextCursor);
+              setEarlierReachedEnd(!page.hasMore);
+            }
+          } else {
+            setEarlierArchive(page.items);
+            setEarlierCursor(page.nextCursor);
+            setEarlierReachedEnd(!page.hasMore);
+          }
         }
       } catch {
         earlierOk = false;
@@ -189,16 +225,18 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
   });
 
   const loadMoreEarlier = useCallback(async () => {
-    if (!earlierCursor || earlierLoadingMore) return;
+    if (!earlierCursor || earlierReachedEnd || earlierLoadingMore) return;
     const epoch = reloadEpoch.current;
+    const searchQ = activeArchiveQuery.current;
     setEarlierLoadingMore(true);
     setEarlierLoadMoreError(false);
     try {
-      const page = await fetchEarlierPage(earlierCursor);
-      if (epoch !== reloadEpoch.current) return;
+      const page = await fetchEarlierPage({ cursor: earlierCursor, q: searchQ || undefined });
+      if (epoch !== reloadEpoch.current || searchQ !== activeArchiveQuery.current) return;
       if (page) {
         setEarlierArchive((prev) => appendEarlierPage(prev ?? [], page.items));
         setEarlierCursor(page.nextCursor);
+        setEarlierReachedEnd(!page.hasMore);
       } else {
         setEarlierLoadMoreError(true);
       }
@@ -207,7 +245,35 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
     } finally {
       setEarlierLoadingMore(false);
     }
-  }, [earlierCursor, earlierLoadingMore]);
+  }, [earlierCursor, earlierReachedEnd, earlierLoadingMore]);
+
+  // Server-backed search for the Archive tab: debounced q query with stale-response drop.
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (trimmed === activeArchiveQuery.current) return;
+    if (tab !== "answered" && trimmed === "") return;
+    const seq = ++archiveSearchSeq.current;
+    const timer = setTimeout(() => {
+      activeArchiveQuery.current = trimmed;
+      reloadEpoch.current += 1;
+      setEarlierLoadMoreError(false);
+      void (async () => {
+        try {
+          const page = await fetchEarlierPage({ q: trimmed || undefined });
+          if (seq !== archiveSearchSeq.current) return;
+          if (page) {
+            setEarlierPartialError(false);
+            setEarlierArchive(page.items);
+            setEarlierCursor(page.nextCursor);
+            setEarlierReachedEnd(!page.hasMore);
+          }
+        } catch {
+          // Keep current rows visible on transient search failure.
+        }
+      })();
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [query, tab]);
 
   const answer = useCallback(
     async (id: string, value: string | string[], otherValue?: string, note?: string, deviceRights?: string[]) => {
@@ -267,12 +333,9 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
 
   const filteredArchive = useMemo(() => {
     if (tab !== "answered" || earlierArchive === null) return [];
-    if (!q) return earlierArchive;
-    return earlierArchive.filter((r) => {
-      const granted = Array.isArray(r.granted) ? r.granted.map(plainScopeLabel).join(" ") : (r.granted ?? "");
-      return `${r.who_asked} ${r.summary} ${r.outcome} ${granted}`.toLowerCase().includes(q);
-    });
-  }, [earlierArchive, q, tab]);
+    // When Archive search is active, results already come from the server's q filter.
+    return earlierArchive;
+  }, [earlierArchive, tab]);
 
   const filteredAuth = useMemo(() => {
     if (tab !== "pending") return [];
@@ -419,7 +482,7 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
                 <RequestRow
                   id={req.id}
                   name={req.identity_claim}
-                  status={`${req.framework} - Asks for access - ${req.created_ts ? relativeTime(req.created_ts) : "just now"}`}
+                  status={`${req.framework} \u00B7 Asks for access \u00B7 ${req.created_ts ? relativeTime(req.created_ts) : "just now"}`}
                   icon={ShieldQuestion}
                   selected={selected?.kind === "auth" && selected.id === req.id}
                   onOpen={() => { setRest(null); setSelected({ kind: "auth", id: req.id }); }}
@@ -432,7 +495,7 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
                 <RequestRow
                   id={req.id}
                   name={req.agent_display_name?.trim() || req.canonical_id}
-                  status={`${req.canonical_id} - Asks for more rights - ${req.created_ts ? relativeTime(req.created_ts) : "just now"}`}
+                  status={`${req.canonical_id} \u00B7 Asks for more rights \u00B7 ${req.created_ts ? relativeTime(req.created_ts) : "just now"}`}
                   icon={KeyRound}
                   selected={selected?.kind === "scope" && selected.id === req.id}
                   onOpen={() => { setRest(null); setSelected({ kind: "scope", id: req.id }); }}
@@ -446,8 +509,9 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
                     <RequestRow
                       id={item.id}
                       name={item.who_asked || item.id}
-                      status={`${item.outcome} - ${Array.isArray(item.granted) && item.granted.length > 0 ? item.granted.map(plainScopeLabel).join(", ") : item.summary}`}
+                      status={formatArchiveRequestStatus(item)}
                       icon={item.kind === "scope_request" ? KeyRound : ShieldQuestion}
+                      dot={false}
                       selected={selected?.kind === "earlier" && selected.id === item.id && selected.itemKind === item.kind}
                       onOpen={() => {
                         setRest(null);
@@ -476,16 +540,16 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
                   />
                 </div>
               ))}
-          {tab === "answered" && earlierArchive !== null && earlierCursor && (
-            <div className="flex flex-col items-center gap-1 py-2">
+          {tab === "answered" && earlierArchive !== null && earlierCursor && !earlierReachedEnd && (
+            <div className="flex w-full flex-col gap-1 px-1 py-2">
               {earlierLoadMoreError && (
-                <p role="alert" className="m-0 text-xs text-shell-danger">Could not load older items. Try again.</p>
+                <p role="alert" className="m-0 text-center text-xs text-shell-danger">Could not load older items. Try again.</p>
               )}
               <button
                 type="button"
                 onClick={() => void loadMoreEarlier()}
                 disabled={earlierLoadingMore}
-                className="mx-2 inline-flex min-h-10 items-center justify-center rounded-full bg-shell-surface-active px-4 text-xs font-medium text-shell-text"
+                className="inline-flex min-h-11 w-full items-center justify-center rounded-full bg-shell-surface-active px-4 text-sm font-medium text-shell-text"
               >
                 {earlierLoadingMore ? "Loading..." : "Load more"}
               </button>
@@ -493,16 +557,16 @@ export function DecisionsApp({ windowId: _windowId }: { windowId: string }) {
           )}
         </div>
       )}
-      {!loading && isEmpty && tab === "answered" && earlierArchive !== null && earlierCursor && (
-        <div className="flex flex-col items-center gap-1 pb-4">
+      {!loading && isEmpty && tab === "answered" && earlierArchive !== null && earlierCursor && !earlierReachedEnd && (
+        <div className="flex w-full flex-col gap-1 px-1 pb-4">
           {earlierLoadMoreError && (
-            <p role="alert" className="m-0 text-xs text-shell-danger">Could not load older items. Try again.</p>
+            <p role="alert" className="m-0 text-center text-xs text-shell-danger">Could not load older items. Try again.</p>
           )}
           <button
             type="button"
             onClick={() => void loadMoreEarlier()}
             disabled={earlierLoadingMore}
-            className="mx-2 inline-flex min-h-10 items-center justify-center rounded-full bg-shell-surface-active px-4 text-xs font-medium text-shell-text"
+            className="inline-flex min-h-11 w-full items-center justify-center rounded-full bg-shell-surface-active px-4 text-sm font-medium text-shell-text"
           >
             {earlierLoadingMore ? "Loading..." : "Load more"}
           </button>

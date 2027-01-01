@@ -480,15 +480,20 @@ async def test_earlier_edge_cases_cursor_structured_answer_asker_name_and_notif_
             identity_claim="notif-bot", framework="ext", requested_scopes=["a2a_send"], reason="hi",
         )
         await notifs.add(
-            title="Join request",
-            message="notif-bot",
-            source="auth_requests",
-            data={"request_id": areq["id"]},
-            user_id=admin_uid,
+            title="Join request", message="notif-bot", source="auth_requests",
+            data={"request_id": areq["id"]}, user_id=admin_uid,
         )
         r_deny = await earlier_client.post(f"/api/agents/auth-requests/{areq['id']}/deny", json={})
         assert r_deny.status_code == 200, r_deny.text
         remaining = await notifs.list(user_id=admin_uid)
-        assert not any(
-            (n.get("data") or {}).get("request_id") == areq["id"] for n in remaining
-        )
+        assert not any((n.get("data") or {}).get("request_id") == areq["id"] for n in remaining)
+
+    # 5. ?status=decided filters out withdrawn/expired rows on the server so Archive pages stay full.
+    d_w = await app.state.decision_store.create(
+        from_agent="bot-w", question="Withdrawn Q?", type="free_text", user_id=admin_uid,
+    )
+    await app.state.decision_store.withdraw(d_w["id"], admin_uid, "cancelled")
+    r_dec = await earlier_client.get("/api/decisions/earlier?status=decided")
+    assert r_dec.status_code == 200, r_dec.text
+    dec_ids = {it["id"] for it in r_dec.json()["items"]}
+    assert d_w["id"] not in dec_ids and d_named["id"] in dec_ids

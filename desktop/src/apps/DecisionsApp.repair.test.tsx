@@ -61,6 +61,10 @@ const empty = {
   "GET /api/decisions?status=pending": { ok: true, body: [] },
   "GET /api/decisions?status=answered": { ok: true, body: [] },
   "GET /api/decisions?status=withdrawn": { ok: true, body: [] },
+  "GET /api/decisions/earlier?limit=50&status=decided": {
+    ok: true,
+    body: { items: [], next_cursor: null, has_more: false, total_count: 0 },
+  },
   "GET /api/agents/auth-requests?status=pending": { ok: true, body: { requests: [] } },
   "GET /api/agents/scope-requests?status=pending": { ok: true, body: { requests: [] } },
 };

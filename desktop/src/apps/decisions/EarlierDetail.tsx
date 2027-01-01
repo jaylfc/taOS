@@ -33,7 +33,7 @@ const EXTRA_SCOPE_LABELS: Record<string, string> = {
   memory_read: "Read memory",
   memory_write: "Write memory",
   decisions_read: "Read decisions",
-  decisions_write: "Ask decisions",
+  decisions_write: "Ask you for decisions",
   notifications_write: "Send notifications",
   cluster_read: "View cluster",
   secrets_read_own: "Read own secrets",

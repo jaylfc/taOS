@@ -330,6 +330,7 @@ async def build_earlier_decisions(
     limit: int = 50,
     cursor: str | None = None,
     query: str | None = None,
+    status: str | None = None,
 ) -> dict[str, Any]:
     """Assemble one newest-first cursor-paged history list without mutating any store."""
     page_limit = max(1, min(int(limit), 200))
@@ -345,6 +346,12 @@ async def build_earlier_decisions(
         *(await _load_decided_scope_requests(app_state, user)),
         *(await _load_decided_auth_requests(app_state, user)),
     ]
+    if status and status.strip().lower() == "decided":
+        combined = [
+            r for r in combined
+            if r.get("outcome") not in ("withdrawn", "expired")
+            and r.get("status") not in ("withdrawn", "expired")
+        ]
     if has_query:
         q_lower = str(query).strip().lower()
         combined = [r for r in combined if _matches_query(r, q_lower)]
@@ -378,6 +385,7 @@ async def handle_list_earlier_decisions(
     limit: int = 50,
     cursor: str | None = None,
     q: str | None = None,
+    status: str | None = None,
 ) -> dict[str, Any]:
     """Route handler for GET /api/decisions/earlier.
 
@@ -402,5 +410,5 @@ async def handle_list_earlier_decisions(
 
     user = await current_user_or_device(request)
     return await build_earlier_decisions(
-        request, user, limit=limit, cursor=cursor, query=q
+        request, user, limit=limit, cursor=cursor, query=q, status=status
     )
