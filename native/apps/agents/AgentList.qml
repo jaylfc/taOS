@@ -44,6 +44,11 @@ ListView {
     property real touchStartX: 0
     property bool touchActive: false
     property bool touchWasCanceled: false
+    property bool touchDragCanceled: false
+    property bool touchIgnored: false
+    property bool touchMoved: false
+    property bool touchMovedAfterHold: false
+    property bool suppressNextClick: false
     signal chosen(string name)
 
     function clearLocalDrag() {
@@ -60,7 +65,8 @@ ListView {
         heldRowKey = ""
         heldRowInfo = null
         dragCanceled = false
-        list.interactive = true
+        if (!touchActive)
+            list.interactive = true
     }
     function startAgentDrag(agentId, agentName, label) {
         if (!canReorder || !agentId || agentName === "taos-agent") return false
@@ -89,6 +95,13 @@ ListView {
         return true
     }
     function cancelActiveDrag() {
+        if (touchActive) {
+            touchDragCanceled = true
+            suppressNextClick = true
+            heldRowKey = ""
+            heldRowInfo = null
+            list.interactive = false
+        }
         if (dragKind === "" && !dir.dragging) return
         clearLocalDrag()
         dir.cancelDrag()
@@ -159,7 +172,7 @@ ListView {
             dir.cancelDrag()
     }
 
-    onCanReorderChanged: if (!canReorder && (dragKind !== "" || dir.dragging)) cancelActiveDrag()
+    onCanReorderChanged: if (!canReorder && (dragKind !== "" || dir.dragging)) Qt.callLater(cancelActiveDrag)
     onVisibleChanged: if (!visible && (dragKind !== "" || dir.dragging)) cancelActiveDrag()
     Connections {
         target: list.Window.window
@@ -264,110 +277,161 @@ ListView {
         }
     }
 
-    // A+B+C+D+E: ONE passive list-level touch PointHandler + Timer.
-    // Fast swipes scroll ListView 100% natively (timer cancels past 8px).
-    // Holding >= 400ms lifts the row (no menu yet). Release opens menu; move drags.
-    // TouchCancel / lost grab cancels everything and never sends a PUT.
+    // Passive PointHandler lifecycle driven from AgentSide.qml (uses activeChanged, never point.pressed).
     Timer {
         id: touchHoldTimer
         interval: 400
         repeat: false
         onTriggered: {
-            if (!list.touchActive || list.touchWasCanceled || list.dragKind !== "") return
-            const idx = list.indexAt(Math.max(1, list.touchStartX), list.touchStartY + list.contentY)
-            if (idx < 0) return
-            const info = list.dir.flatRowInfo(idx)
-            if (!info || !info.rowKind || info.rowKind === "not-grouped") return
+            if (!list.touchActive || list.touchIgnored || list.touchMoved || list.touchWasCanceled || list.touchDragCanceled || list.dragKind !== "")
+                return
+            const info = list.heldRowInfo
+            if (!info || !info.rowKind || info.rowKind === "not-grouped")
+                return
+            list.suppressNextClick = true
+            list.interactive = false
             list.heldRowKey = info.rowKey
-            list.heldRowInfo = info
         }
     }
 
-    // A+B+C+D+E: helper methods called by the passive PointHandler declared in AgentSide.qml.
-    function onTouchPointUpdate(p) {
-        if (!p.pressed) {
-            if (list.touchActive) {
-                touchHoldTimer.stop()
-                list.touchActive = false
-                if (list.touchWasCanceled) {
-                    list.touchWasCanceled = false
-                    list.cancelActiveDrag()
-                    list.heldRowKey = ""
-                    list.heldRowInfo = null
-                    list.interactive = true
-                    return
-                }
-                if (list.dragKind !== "") {
-                    if (list.dragCanceled)
-                        list.cancelActiveDrag()
-                    else
-                        list.commitDrop()
-                    return
-                }
-                if (list.heldRowKey !== "" && list.heldRowInfo) {
-                    const info = list.heldRowInfo
-                    list.heldRowKey = ""
-                    list.heldRowInfo = null
-                    list.interactive = true
-                    if (info.rowKind === "group" && info.groupId > 0) {
-                        const gi = list.indexAt(Math.max(1, list.touchStartX), list.touchStartY + list.contentY)
-                        const gItem = gi >= 0 ? list.itemAtIndex(gi) : null
-                        list.openGroupMenu(info.groupId, info.groupName, info.groupColour || "", gItem || list)
-                    } else if (info.rowKind === "agent") {
-                        const ai = list.indexAt(Math.max(1, list.touchStartX), list.touchStartY + list.contentY)
-                        const aItem = ai >= 0 ? list.itemAtIndex(ai) : null
-                        list.openMenu(info.name, aItem || list, null)
-                    }
-                }
+    function touchBegin(px, py) {
+        touchEndTimer.stop()
+        touchActive = true
+        touchWasCanceled = false
+        touchDragCanceled = false
+        touchIgnored = false
+        touchMoved = false
+        touchMovedAfterHold = false
+        suppressNextClick = false
+        heldRowKey = ""
+        heldRowInfo = null
+        touchStartX = px
+        touchStartY = py
+        const idx = list.indexAt(Math.max(1, px), py + list.contentY)
+        if (idx < 0) {
+            touchIgnored = true
+            return
+        }
+        const info = list.dir.flatRowInfo(idx)
+        if (!info || !info.rowKind || info.rowKind === "not-grouped") {
+            touchIgnored = true
+            return
+        }
+        if (info.rowKind === "group") {
+            const moreW = (Look.phoneRoom(list.Window.width) ? Look.minHit : 28) + 8
+            if (px >= list.width - moreW) {
+                touchIgnored = true
+                return
             }
-            return
         }
-        if (!list.touchActive) {
-            list.touchActive = true
-            list.touchWasCanceled = false
-            list.touchStartX = p.pressPosition.x
-            list.touchStartY = p.pressPosition.y
-            touchHoldTimer.restart()
-            return
-        }
-        const dx = Math.abs(p.position.x - list.touchStartX)
-        const dy = Math.abs(p.position.y - list.touchStartY)
-        if (list.heldRowKey === "" && list.dragKind === "") {
-            // Quick swipe before hold finishes: cancel hold timer so ListView scrolls natively.
-            if (dx > 8 || dy > 8)
-                touchHoldTimer.stop()
-            return
-        }
-        if (list.heldRowKey !== "" && list.dragKind === "" && (dx > 6 || dy > 6)) {
-            const info = list.heldRowInfo
-            if (list.canReorder && info) {
-                if (info.rowKind === "agent" && info.name !== "taos-agent" && info.id !== "") {
-                    list.interactive = false
-                    list.dragCanceled = false
-                    list.startAgentDrag(info.id, info.name, info.title)
-                    list.updateDropAtY(p.position.y)
-                } else if (info.rowKind === "group" && info.groupId > 0) {
-                    list.interactive = false
-                    list.dragCanceled = false
-                    list.startGroupDrag(info.groupId, info.groupName)
-                    list.updateDropAtY(p.position.y)
-                }
-            }
-            return
-        }
-        if (list.dragKind !== "")
-            list.updateDropAtY(p.position.y)
+        heldRowInfo = info
+        touchHoldTimer.restart()
     }
+
+    function touchMove(px, py) {
+        if (!touchActive || touchIgnored || touchWasCanceled || touchDragCanceled)
+            return
+        const dx = Math.abs(px - touchStartX)
+        const dy = Math.abs(py - touchStartY)
+        if (heldRowKey === "" && dragKind === "") {
+            // Quick swipe before hold finishes: let native ListView momentum flick take over.
+            if (dx > 8 || dy > 8) {
+                touchMoved = true
+                touchHoldTimer.stop()
+            }
+            return
+        }
+        if (dragKind !== "") {
+            updateDropAtY(py)
+            return
+        }
+        if (heldRowKey !== "" && (dx > 8 || dy > 8)) {
+            const info = heldRowInfo
+            const draggable = canReorder && info
+                && ((info.rowKind === "agent" && info.name !== "taos-agent" && info.id !== "")
+                    || (info.rowKind === "group" && info.groupId > 0))
+            if (draggable) {
+                dragCanceled = false
+                if (info.rowKind === "agent")
+                    startAgentDrag(info.id, info.name, info.title)
+                else
+                    startGroupDrag(info.groupId, info.groupName)
+                updateDropAtY(py)
+            } else {
+                // Filter / by-device / taos-agent: moving after hold cancels menu cleanly.
+                touchMovedAfterHold = true
+                heldRowKey = ""
+                heldRowInfo = null
+                list.interactive = true
+            }
+        }
+    }
+
+    // Defer finish by 0ms so onGrabChanged(CancelGrabPassive)/onCanceled from QEvent::TouchCancel
+    // can cancel before commitDrop() or openMenu() runs.
+    Timer {
+        id: touchEndTimer
+        interval: 0
+        repeat: false
+        onTriggered: list.finishTouchEnd()
+    }
+
+    function touchEnd() {
+        touchHoldTimer.stop()
+        touchEndTimer.restart()
+    }
+
+    function finishTouchEnd() {
+        const wasCanceled = touchWasCanceled || touchDragCanceled
+        const hadDrag = (dragKind !== "")
+        const hadHeld = (heldRowKey !== "")
+        const info = heldRowInfo
+        const movedAfter = touchMovedAfterHold
+        touchActive = false
+        touchWasCanceled = false
+        touchDragCanceled = false
+        touchIgnored = false
+        touchMoved = false
+        touchMovedAfterHold = false
+        heldRowKey = ""
+        heldRowInfo = null
+        if (hadDrag) {
+            if (!wasCanceled && !dragCanceled)
+                commitDrop()
+            else
+                cancelActiveDrag()
+        } else if (hadHeld && !wasCanceled && !movedAfter && info) {
+            if (info.rowKind === "group" && info.groupId > 0) {
+                const gi = list.indexAt(Math.max(1, touchStartX), touchStartY + list.contentY)
+                const gItem = gi >= 0 ? list.itemAtIndex(gi) : null
+                list.openGroupMenu(info.groupId, info.groupName, info.groupColour || "", gItem || list)
+            } else if (info.rowKind === "agent") {
+                const ai = list.indexAt(Math.max(1, touchStartX), touchStartY + list.contentY)
+                const aItem = ai >= 0 ? list.itemAtIndex(ai) : null
+                list.openMenu(info.name, aItem || list, null)
+            }
+        }
+        list.interactive = true
+    }
+
     function onTouchCancel() {
         touchHoldTimer.stop()
-        list.touchWasCanceled = true
-        list.dragCanceled = true
-        list.touchActive = false
-        list.heldRowKey = ""
-        list.heldRowInfo = null
+        touchEndTimer.stop()
+        touchWasCanceled = true
+        touchDragCanceled = true
+        dragCanceled = true
+        touchActive = false
+        touchIgnored = false
+        touchMoved = false
+        touchMovedAfterHold = false
+        suppressNextClick = false
+        heldRowKey = ""
+        heldRowInfo = null
         list.interactive = true
-        if (list.dragKind !== "")
-            list.cancelActiveDrag()
+        if (dragKind !== "") {
+            clearLocalDrag()
+            dir.cancelDrag()
+        }
     }
 
     function setClosed(device, on) {
@@ -575,6 +639,10 @@ ListView {
                     .arg(cell.groupCount)
                     .arg(cell.groupCollapsed ? qsTr("collapsed") : qsTr("expanded"))
                 onClicked: {
+                    if (list.suppressNextClick) {
+                        list.suppressNextClick = false
+                        return
+                    }
                     if (cell.isCustomGroup)
                         list.dir.setGroupCollapsed(cell.groupId, !cell.groupCollapsed)
                     else
@@ -653,7 +721,16 @@ ListView {
             deviceReach: cell.deviceReach
             agentLabels: cell.labels || []
             selected: list.selected === cell.name
-            onClicked: { if (list.heldRowKey === "" && list.dragKind === "") { list.currentIndex = cell.index; list.chosen(cell.name) } }
+            onClicked: {
+                if (list.suppressNextClick) {
+                    list.suppressNextClick = false
+                    return
+                }
+                if (list.heldRowKey === "" && list.dragKind === "") {
+                    list.currentIndex = cell.index
+                    list.chosen(cell.name)
+                }
+            }
             Keys.onMenuPressed: list.openMenu(cell.name, line, null)
             Keys.onPressed: (e) => {
                 if (e.key === Qt.Key_F10 && (e.modifiers & Qt.ShiftModifier)) { list.openMenu(cell.name, line, null); e.accepted = true }
