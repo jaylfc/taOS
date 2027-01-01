@@ -12,6 +12,7 @@ Item {
     required property var engine
     required property int index
     property bool hiddenForAction: false
+    property bool highlighted: false
     signal actionsRequested(var msgModel, var bubbleItem, var anchorItem, real localX, real localY)
     width: ListView.view ? ListView.view.width : 600
     implicitHeight: col.implicitHeight
@@ -212,8 +213,8 @@ Item {
                     width: root.bubbleWidth
                     radius: 20
                     color: root.deleted ? "transparent" : (root.own ? Look.accent : Look.card)
-                    border.width: root.deleted ? 1 : 0
-                    border.color: Look.hairline
+                    border.width: root.highlighted ? 2 : (root.deleted ? 1 : 0)
+                    border.color: root.highlighted ? (root.own ? Look.text : Look.accent) : Look.hairline
                     implicitHeight: bubbleContent.implicitHeight + 20
                     height: implicitHeight
 

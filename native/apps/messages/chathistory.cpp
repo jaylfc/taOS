@@ -99,6 +99,7 @@ void ChatEngine::fetchMessages()
                 m_hasOlder = arr.size() >= 50;
             Q_EMIT messagesStateChanged();
             Q_EMIT conversationLoaded();
+            resolvePendingJump();
             markRead();
         });
 }
@@ -204,6 +205,7 @@ void ChatEngine::loadOlder()
             if (seq != m_openSeq)
                 return;
             m_loadingOlder = false;
+            bool loadOk = false;
             // a reload that replaced the history makes this page stale
             if (r.ok() && m_messageModel.oldestServerTime() == before) {
                 const QJsonArray arr = r.value.toArray();
@@ -213,9 +215,11 @@ void ChatEngine::loadOlder()
                 m_hasOlder = arr.size() >= 50;
                 const int had = m_messageModel.count();
                 m_messageModel.prepend(msgs);
+                loadOk = m_messageModel.count() > had;
                 Q_EMIT olderLoaded(m_messageModel.count() - had);
             }
             Q_EMIT messagesStateChanged();
+            resolvePendingJump(loadOk);
         });
 }
 
