@@ -121,6 +121,10 @@ void ChatEngine::stop()
         m_typing.clear();
         updateTyping();
     }
+    if (!m_working.isEmpty()) {
+        m_working.clear();
+        rebuildChannels();
+    }
     if (m_live) {
         m_live = false;
         Q_EMIT liveChanged();
@@ -280,6 +284,10 @@ void ChatEngine::openStream()
                 if (!m_typing.isEmpty()) {
                     m_typing.clear();
                     updateTyping();
+                }
+                if (!m_working.isEmpty()) {
+                    m_working.clear();
+                    rebuildChannels();
                 }
             }
             Q_EMIT liveChanged();
@@ -1311,10 +1319,13 @@ void ChatEngine::updateTyping()
             const QString display = agentDisplayName(slug);
             const QString phase = it->phase.isEmpty() && it->detail.isEmpty() ? u"typing"_s : phaseText(it->phase, it->detail);
             agents << u"%1 is %2\u2026"_s.arg(display, phase);
+            const QString wPhase = (it->phase.isEmpty() && it->detail.isEmpty())
+                ? u"typing"_s
+                : (it->phase.isEmpty() ? u"thinking"_s : it->phase);
             workingList << QVariantMap{
                 {u"slug"_s, slug},
                 {u"name"_s, display},
-                {u"phase"_s, it->phase.isEmpty() ? u"thinking"_s : it->phase},
+                {u"phase"_s, wPhase},
                 {u"detail"_s, it->detail},
                 {u"startedMs"_s, it->startedMs > 0 ? it->startedMs : nowMs()},
             };

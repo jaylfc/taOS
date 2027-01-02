@@ -101,6 +101,25 @@ class TstMessageS4 : public QObject
         return {};
     }
 
+    QString sendAndWaitOwnId(const QString &text)
+    {
+        const QString prev = firstOwnMessageId();
+        m_engine->send(text);
+        const bool ok = waitFor([this, &prev] {
+            const QString cur = firstOwnMessageId();
+            return !cur.isEmpty() && cur != prev;
+        });
+        return ok ? firstOwnMessageId() : QString();
+    }
+
+    QString channelPresence(const QString &channelId) const
+    {
+        const int row = m_engine->channelModel()->indexOfChannel(channelId);
+        if (row < 0)
+            return {};
+        return m_engine->channelModel()->data(m_engine->channelModel()->index(row), ChannelModel::PresenceRole).toString();
+    }
+
 private Q_SLOTS:
     void initTestCase()
     {
@@ -308,10 +327,31 @@ private Q_SLOTS:
     void sent_receipt_persists_and_only_newest_own_fetched()
     {
         openChannel(u"ch-general"_s, false, {{u"reset_receipt_tracking"_s, true}});
-        m_engine->send(u"Checking newest own receipt"_s);
-        QVERIFY(waitFor([this] { return !firstOwnMessageId().isEmpty(); }));
-        const QString ownId = firstOwnMessageId();
+        const QString ownId = sendAndWaitOwnId(u"Checking newest own receipt"_s);
+        QVERIFY(!ownId.isEmpty());
         QCOMPARE(receiptOf(ownId), u"sent"_s);
+
+        // Mark newest own message delivered (not yet seen) and verify fetchReceipts GETs
+        // exactly 1 receipt, specifically for the newest own message id.
+        m_fake->post("/__fake/chat", {
+            {u"channel_id"_s, u"ch-general"_s},
+            {u"frame"_s, QJsonObject{
+                {u"type"_s, u"receipt"_s},
+                {u"message_id"_s, ownId},
+                {u"agent_id"_s, u"bot-a"_s},
+                {u"reader_type"_s, u"agent"_s},
+                {u"delivered_at"_s, 1700000100.0}
+            }}
+        });
+        QVERIFY(waitFor([&] { return receiptOf(ownId) == u"delivered"_s; }));
+
+        m_fake->post("/__fake/chat", {{u"reset_receipt_tracking"_s, true}});
+        m_engine->fetchReceipts(u"ch-general"_s);
+        QVERIFY(waitFor([this] { return fakeState().value(u"receipt_gets"_s).toArray().size() >= 1; }));
+        QTest::qWait(150);
+        const auto gets = fakeState().value(u"receipt_gets"_s).toArray();
+        QCOMPARE(gets.size(), 1);
+        QCOMPARE(gets.first().toString(), ownId);
 
         // Upgrade via WS receipt with timestamp -> seen.
         m_fake->post("/__fake/chat", {
@@ -331,13 +371,50 @@ private Q_SLOTS:
         m_engine->reloadMessages();
         QTest::qWait(200);
         QCOMPARE(receiptOf(ownId), u"seen"_s);
+    }
 
-        // fetchReceipts only GETs the newest own message (not up to 10).
-        m_fake->post("/__fake/chat", {{u"reset_receipt_tracking"_s, true}});
-        m_engine->fetchReceipts(u"ch-general"_s);
-        QTest::qWait(150);
-        const auto gets = fakeState().value(u"receipt_gets"_s).toArray();
-        QVERIFY2(gets.size() <= 1, qPrintable(QStringLiteral("expected <=1 receipt GET, got %1").arg(gets.size())));
+    // 8. Dropping the socket clears both m_typing and m_working so the list row stops saying Working
+    void socket_drop_clears_working_presence_in_list()
+    {
+        openChannel(u"ch-alpha"_s);
+        QVERIFY(waitFor([this] { return m_engine->live(); }));
+        m_fake->post("/__fake/chat", {
+            {u"channel_id"_s, u"ch-alpha"_s},
+            {u"frame"_s, QJsonObject{
+                {u"type"_s, u"thinking"_s},
+                {u"slug"_s, u"alpha"_s},
+                {u"state"_s, u"start"_s},
+                {u"phase"_s, u"tool"_s},
+                {u"detail"_s, u"pytest"_s}
+            }}
+        });
+        QVERIFY(waitFor([this] { return channelPresence(u"ch-alpha"_s) == u"working"_s; }));
+
+        m_fake->post("/__fake/chat", {{u"ws_down"_s, true}, {u"drop"_s, true}});
+        QVERIFY(waitFor([this] { return !m_engine->live(); }));
+        QVERIFY2(channelPresence(u"ch-alpha"_s) != u"working"_s,
+                 qPrintable(u"channel row still says working after socket drop: "_s + channelPresence(u"ch-alpha"_s)));
+        QVERIFY(m_engine->workingAgents().isEmpty());
+    }
+
+    // 9. Plain agent typing frame without phase/detail stays "typing" (not "thinking")
+    void plain_agent_typing_frame_reads_typing()
+    {
+        openChannel(u"ch-alpha"_s);
+        m_fake->post("/__fake/chat", {
+            {u"channel_id"_s, u"ch-alpha"_s},
+            {u"frame"_s, QJsonObject{
+                {u"type"_s, u"typing"_s},
+                {u"user_type"_s, u"agent"_s},
+                {u"user_id"_s, u"alpha"_s}
+            }}
+        });
+        QVERIFY(waitFor([this] { return findVisible(u"workLine_alpha"_s) != nullptr; }));
+        QQuickItem *line = findVisible(u"workLine_alpha"_s);
+        QVERIFY(line);
+        const QString text = line->property("text").toString();
+        QVERIFY2(text.contains(u"Alpha is typing"_s), qPrintable(u"expected 'Alpha is typing', got: "_s + text));
+        QVERIFY2(!text.contains(u"thinking"_s), qPrintable(u"unexpected 'thinking' in: "_s + text));
     }
 
     // 7. Pins sheet shows "You" for own message; Channel info shows human notification label
@@ -380,14 +457,18 @@ private Q_SLOTS:
         const QString variant = qEnvironmentVariable("TAOS_THEME_VARIANT", u"dark"_s);
         QDir().mkpath(outDir);
 
-        // 1. Desktop DM: receipts via fake + model / controller header + live activity
+        // 1. Desktop DM: "Seen / HH:MM" via fake receipt frame + model / controller header + live activity (no sheet)
         openChannel(u"ch-alpha"_s, false, {
-            {u"agent_machine"_s, QJsonObject{{u"alpha"_s, u"controller"_s}}},
             {u"agent_model"_s, QJsonObject{{u"alpha"_s, u"qwen3-8b"_s}}},
+            {u"agent_directory"_s, QJsonArray{QJsonObject{
+                {u"name"_s, u"alpha"_s},
+                {u"machine"_s, u"controller"_s},
+                {u"model"_s, u"qwen3-8b"_s},
+            }}},
         });
-        m_engine->send(u"Looks great, ship the beta tag!"_s);
-        QVERIFY(waitFor([this] { return !firstOwnMessageId().isEmpty(); }));
-        const QString ownId = firstOwnMessageId();
+        QVERIFY(waitFor([this] { return m_engine->selectedSubtitle().contains(u"controller"_s); }));
+        const QString ownId = sendAndWaitOwnId(u"Looks great, ship the beta tag!"_s);
+        QVERIFY(!ownId.isEmpty());
         m_fake->post("/__fake/chat", {
             {u"channel_id"_s, u"ch-alpha"_s},
             {u"frame"_s, QJsonObject{
@@ -405,6 +486,10 @@ private Q_SLOTS:
             {u"frame"_s, QJsonObject{{u"type"_s, u"thinking"_s}, {u"slug"_s, u"alpha"_s}, {u"state"_s, u"start"_s}, {u"phase"_s, u"tool"_s}, {u"detail"_s, u"pytest"_s}}}
         });
         QTest::qWait(1150);
+        QQuickItem *deskReceipt = findVisible(u"receiptIndicator"_s);
+        QVERIFY2(deskReceipt, "desktop receiptIndicator must be visible");
+        QVERIFY2(deskReceipt->property("label").toString().startsWith(u"Seen \u00b7 "_s),
+                 qPrintable(u"expected 'Seen' with timestamp, got: "_s + deskReceipt->property("label").toString()));
         QVERIFY(m_win->grabWindow().save(QStringLiteral("%1/desktop-receipts-activity-%2.png").arg(outDir, variant)));
 
         // 2. Desktop More menu
@@ -448,26 +533,38 @@ private Q_SLOTS:
         QVERIFY(m_win->grabWindow().save(QStringLiteral("%1/desktop-group-activity-%2.png").arg(outDir, variant)));
         cleanup();
 
-        // 6. Phone DM: receipt + More menu
+        // 6. Phone DM: "Seen / HH:MM" via fake receipt frame, no sheet over it
         openChannel(u"ch-alpha"_s, true, {
-            {u"agent_machine"_s, QJsonObject{{u"alpha"_s, u"controller"_s}}},
             {u"agent_model"_s, QJsonObject{{u"alpha"_s, u"qwen3-8b"_s}}},
+            {u"agent_directory"_s, QJsonArray{QJsonObject{
+                {u"name"_s, u"alpha"_s},
+                {u"machine"_s, u"controller"_s},
+                {u"model"_s, u"qwen3-8b"_s},
+            }}},
         });
-        const QString pOwn = firstOwnMessageId();
-        if (!pOwn.isEmpty()) {
-            m_fake->post("/__fake/chat", {
-                {u"channel_id"_s, u"ch-alpha"_s},
-                {u"frame"_s, QJsonObject{
-                    {u"type"_s, u"receipt"_s},
-                    {u"message_id"_s, pOwn},
-                    {u"agent_id"_s, u"alpha"_s},
-                    {u"reader_type"_s, u"agent"_s},
-                    {u"delivered_at"_s, 1700000100.0},
-                    {u"seen_at"_s, 1700000200.0}
-                }}
-            });
-            QVERIFY(waitFor([&] { return receiptOf(pOwn) == u"seen"_s; }));
-        }
+        QVERIFY(waitFor([this] { return m_engine->selectedSubtitle().contains(u"controller"_s); }));
+        const QString pOwn = sendAndWaitOwnId(u"Looks great on phone too!"_s);
+        QVERIFY(!pOwn.isEmpty());
+        m_fake->post("/__fake/chat", {
+            {u"channel_id"_s, u"ch-alpha"_s},
+            {u"frame"_s, QJsonObject{
+                {u"type"_s, u"receipt"_s},
+                {u"message_id"_s, pOwn},
+                {u"agent_id"_s, u"alpha"_s},
+                {u"reader_type"_s, u"agent"_s},
+                {u"delivered_at"_s, 1700000100.0},
+                {u"seen_at"_s, 1700000200.0}
+            }}
+        });
+        QVERIFY(waitFor([&] { return receiptOf(pOwn) == u"seen"_s; }));
+        QTest::qWait(200);
+        QQuickItem *phoneReceipt = findVisible(u"receiptIndicator"_s);
+        QVERIFY2(phoneReceipt, "phone receiptIndicator must be visible");
+        QVERIFY2(phoneReceipt->property("label").toString().startsWith(u"Seen \u00b7 "_s),
+                 qPrintable(u"expected 'Seen' with timestamp on phone, got: "_s + phoneReceipt->property("label").toString()));
+        QVERIFY(m_win->grabWindow().save(QStringLiteral("%1/phone-receipts-%2.png").arg(outDir, variant)));
+
+        // 7. Phone DM: More menu
         clickItem(findVisible(u"chatMoreBtn"_s));
         QVERIFY(waitFor([this] { return popupOpen(u"chatMoreMenu"_s); }));
         QTest::qWait(150);

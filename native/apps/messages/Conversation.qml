@@ -319,6 +319,7 @@ Item {
             // desktop, 12 on a phone) and keeps the pane's right padding.
             Layout.leftMargin: Look.phoneRoom(Window.width) ? 12 : 36 + 32 + 10
             Layout.rightMargin: Look.phoneRoom(Window.width) ? 12 : 36
+            Layout.bottomMargin: implicitHeight > 0 ? 6 : 0
             spacing: 2
             property double nowEpochMs: Date.now()
             function formatElapsed(startedMs) {
@@ -330,6 +331,8 @@ Item {
             }
             function phasePhrase(phase, detail) {
                 const p = (phase || "").toLowerCase()
+                if (p === "typing" || (p === "" && (!detail || detail === "")))
+                    return qsTr("typing")
                 let base = qsTr("thinking")
                 if (p === "tool" || p === "tool_call") base = qsTr("using a tool")
                 else if (p === "reading") base = qsTr("reading")
