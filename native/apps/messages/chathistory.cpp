@@ -101,6 +101,8 @@ void ChatEngine::fetchMessages()
             Q_EMIT conversationLoaded();
             resolvePendingJump();
             markRead();
+            fetchReceipts(id);
+            markLatestIncomingSeen();
         });
 }
 

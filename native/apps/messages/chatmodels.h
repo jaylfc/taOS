@@ -87,6 +87,7 @@ struct Msg
     QVariantList parts;
     bool isLong = false;
     QString threadId;
+    QString receipt;     // "", "sent", "delivered", "seen"
 };
 
 class MessageModel : public QAbstractListModel
@@ -97,7 +98,7 @@ public:
         IdRole = Qt::UserRole + 1, AuthorIdRole, AuthorNameRole, AuthorTypeRole, OwnRole, ContentRole, PartsRole,
         StateRole, ErrorRole, TimeTextRole, FullTimeRole, GroupStartRole, GroupEndRole, DayLabelRole, DividerRole, DeletedRole,
         EditedRole, LongRole, ExpandedRole, ReactionsTextRole, ReactionsRole, ReplyCountRole, CreatedAtRole, LocalRole,
-        PinnedRole, ParentIdRole, ReplyAuthorRole, ReplyPreviewRole
+        PinnedRole, ParentIdRole, ReplyAuthorRole, ReplyPreviewRole, ReceiptRole
     };
     explicit MessageModel(QObject *parent = nullptr) : QAbstractListModel(parent) {}
     int rowCount(const QModelIndex &p = {}) const override { return p.isValid() ? 0 : int(m_msgs.size()); }
@@ -129,6 +130,7 @@ public:
     bool hasUserReaction(const QString &id, const QString &emoji, const QString &actorId) const;
     void setPinnedIds(const QSet<QString> &ids);
     void setPinned(const QString &id, bool pinned);
+    void setReceipt(const QString &id, const QString &state);
     bool isPinned(const QString &id) const { return m_pinnedIds.contains(id); }
     void setCurrentUser(const QString &uid);
     void setDisplayNames(QHash<QString, QString> names);

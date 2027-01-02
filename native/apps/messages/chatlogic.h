@@ -44,6 +44,7 @@ struct AgentInfo
     QString emoji;
     QString framework;
     QString model;
+    QString machine;
 };
 
 Bucket bucketFor(const QString &channelName, const QStringList &members, const QString &settingsKind,

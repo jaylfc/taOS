@@ -207,6 +207,9 @@ pub struct AgentRef {
     /// `running`, `paused`, ...
     #[serde(default)]
     pub status: Option<String>,
+    /// Machine or device hosting the agent, when reported.
+    #[serde(default, alias = "device", alias = "host")]
+    pub machine: Option<String>,
 }
 
 /// An archived agent (`GET /api/agents/archived`).

@@ -323,7 +323,8 @@ Item {
                     visible: !root.deleted && (root.model.isLong || root.showWorking
                              || root.model.state === "streaming" || root.model.state === "error"
                              || root.model.reactionsText !== "" || root.model.replyCount > 0
-                             || root.model.pinned || root.sending || root.failed)
+                             || root.model.pinned || root.sending || root.failed
+                             || (root.own && root.model.receipt !== ""))
                     // show more
                     C.AbstractButton {
                         id: moreBtn
@@ -371,6 +372,28 @@ Item {
                         horizontalAlignment: root.own ? Text.AlignRight : Text.AlignLeft
                         text: qsTr("The reply stopped with an error."); color: Look.danger; font.pixelSize: Look.small
                         Accessible.ignored: false; Accessible.role: Accessible.StaticText; Accessible.name: text
+                    }
+                    Row {
+                        id: receiptRow
+                        objectName: "receiptIndicator"
+                        readonly property string rState: root.model.receipt || ""
+                        visible: root.own && !root.deleted && !root.sending && !root.failed && rState !== ""
+                        x: parent.width - implicitWidth
+                        spacing: 4
+                        Accessible.ignored: false
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: rState === "seen" ? qsTr("Seen") : (rState === "delivered" ? qsTr("Delivered") : qsTr("Sent"))
+                        Glyph {
+                            name: receiptRow.rState === "sent" ? "check" : "checks"
+                            size: 13
+                            color: receiptRow.rState === "seen" ? Look.accent : Look.textTertiary
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                        TaosText {
+                            text: receiptRow.rState === "seen" ? qsTr("Seen") : (receiptRow.rState === "delivered" ? qsTr("Delivered") : qsTr("Sent"))
+                            font.pixelSize: Look.small
+                            color: receiptRow.rState === "seen" ? Look.accent : Look.textTertiary
+                        }
                     }
                     Row {
                         id: pinnedBadge

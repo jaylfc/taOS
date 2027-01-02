@@ -236,8 +236,23 @@ class H(fc.H):
         if path.startswith("/api/chat/channels/") and path.endswith("/pins"):
             cid = path.split("/")[4]
             with lk:
-                pins = [{"message_id": mid, "channel_id": cid} for mid in sorted(chat.get("pins", {}).get(cid, set()))]
+                by_id = {m["id"]: m for m in chat.get("messages", {}).get(cid, [])}
+                pins = []
+                for mid in sorted(chat.get("pins", {}).get(cid, set())):
+                    m = by_id.get(mid, {})
+                    pins.append({
+                        "message_id": mid,
+                        "channel_id": cid,
+                        "author_id": m.get("author_id", ""),
+                        "content": m.get("content", ""),
+                        "created_at": m.get("created_at", 0),
+                    })
             return self.send_json({"pins": pins})
+        if path.startswith("/api/chat/messages/") and path.endswith("/receipts"):
+            mid = path.split("/")[4]
+            with lk:
+                recs = list(chat.get("receipts", {}).get(mid, []))
+            return self.send_json({"receipts": recs})
         if path.startswith("/api/chat/channels/") and path.endswith("/messages"):
             cid = path.split("/")[4]
             msgs = chat["messages"].get(cid)
@@ -426,6 +441,13 @@ class H(fc.H):
         body = self.body()
         if self.change("PATCH", path, body):
             return None
+        if path == "/api/chat/receipts":
+            mid = body.get("message_id", "")
+            if not mid:
+                return self.send_json({"error": "message_id required"}, 400)
+            with lk:
+                chat.setdefault("receipt_patches", []).append(mid)
+            return self.send_json({"status": "marked"})
         if path.startswith("/api/chat/messages/"):
             mid = path.split("/")[4]
             updated = None
@@ -565,7 +587,9 @@ class H(fc.H):
                 with lk:
                     return self.send_json(dict(posts=chat["posts"], joined=[sorted(s["joined"]) for s in socks],
                                                held_pages=chat["held_pages"], held_sends=chat["held_sends"], held_lists=chat["held_lists"],
-                                               gets=chat["gets"], ws_tokens=chat["ws_tokens"], sse_tokens=chat["sse_tokens"]))
+                                               gets=chat["gets"], ws_tokens=chat["ws_tokens"], sse_tokens=chat["sse_tokens"],
+                                               receipt_patches=chat.get("receipt_patches", []),
+                                               levels=chat.get("levels", {})))
             b = self.body()
             if b.get("seed"):
                 with lk:
@@ -576,6 +600,22 @@ class H(fc.H):
                         chat["channels"].append(dict(id="ch-x%d" % i, name="extra-%d" % i, type="topic", description="",
                                                      members=["user"], created_at=T0, last_message_at=T0 - i))
                         chat["messages"]["ch-x%d" % i] = []
+            if "receipts" in b:
+                with lk:
+                    chat["receipts"] = dict(b["receipts"])
+            if "pins" in b:
+                with lk:
+                    chat["pins"] = {k: set(v) for k, v in b["pins"].items()}
+            if "agent_machine" in b:
+                with lk:
+                    for a in chat["agents"]:
+                        if a.get("name") in b["agent_machine"]:
+                            a["machine"] = b["agent_machine"][a["name"]]
+            if "agent_model" in b:
+                with lk:
+                    for a in chat["agents"]:
+                        if a.get("name") in b["agent_model"]:
+                            a["model"] = b["agent_model"][a["name"]]
             if "frame" in b:
                 broadcast(b.get("channel_id"), b["frame"])
             if b.get("drop"):

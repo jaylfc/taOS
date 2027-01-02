@@ -212,11 +212,15 @@ void ChatEngine::fetchAgents()
         m_agents.clear();
         for (const QJsonValue &v : r.value.toArray()) {
             const QJsonObject o = v.toObject();
+            const QString machine = o.value(u"machine"_s).toString(
+                o.value(u"device"_s).toString(o.value(u"host"_s).toString()));
             m_agents.append({o.value(u"name"_s).toString(), o.value(u"display_name"_s).toString(),
                              o.value(u"status"_s).toString(), o.value(u"emoji"_s).toString(),
-                             o.value(u"framework"_s).toString(), o.value(u"model"_s).toString()});
+                             o.value(u"framework"_s).toString(), o.value(u"model"_s).toString(),
+                             machine});
         }
         m_agentsLoaded = true;
+        Q_EMIT selectedInfoChanged();
         QHash<QString, QString> names;
         for (const AgentInfo &a : std::as_const(m_agents))
             names.insert(a.name, a.displayName.isEmpty() ? a.name : a.displayName);
@@ -605,6 +609,11 @@ void ChatEngine::openChannel(const QString &id)
     else
         fetchMessages();
     fetchPins(id);
+    m_channelPins.clear();
+    m_pinsLoading = false;
+    Q_EMIT channelPinsChanged();
+    Q_EMIT notificationLevelChanged();
+    setWorkState(false, QString());
     rebuildChannels();
 }
 
@@ -1145,8 +1154,12 @@ void ChatEngine::onFrame(const QJsonObject &f)
             Q_EMIT messageAppended(m.own);
             if (!m.own) {
                 Q_EMIT incomingMessage(agentDisplayName(m.authorId), m.content.left(300));
-                if (m_pageShown) // else the page marks it, and a re-asked count still includes it
+                if (m_pageShown) { // else the page marks it, and a re-asked count still includes it
                     markRead();
+                    markLatestIncomingSeen();
+                }
+                if (m.authorType == u"agent"_s && (m.authorId == selectedAgent() || !selectedIsAgent()))
+                    setWorkState(false, QString());
             }
         }
         // the waited-on agent's reply is activity (index.tsx:1257)
@@ -1195,17 +1208,26 @@ void ChatEngine::onFrame(const QJsonObject &f)
             updateStall();
         }
         if (f.value(u"state"_s).toString() == u"start"_s) {
-            m_typing.insert(u"a:"_s + slug, {f.value(u"phase"_s).toString(), f.value(u"detail"_s).toString(), 0, true});
+            const QString phase = f.value(u"phase"_s).toString();
+            m_typing.insert(u"a:"_s + slug, {phase, f.value(u"detail"_s).toString(), 0, true});
+            if (slug == selectedAgent() || !selectedIsAgent())
+                setWorkState(true, phase);
             if (!m_working.contains(slug)) {
                 m_working.insert(slug);
                 rebuildChannels();
             }
         } else {
             m_typing.remove(u"a:"_s + slug);
+            if (slug == selectedAgent() || m_typing.isEmpty())
+                setWorkState(false, QString());
             if (m_working.remove(slug))
                 rebuildChannels();
         }
         updateTyping();
+        return;
+    }
+    if (type == u"receipt"_s) {
+        handleReceiptFrame(f);
         return;
     }
     if (type == u"reaction_update"_s) {

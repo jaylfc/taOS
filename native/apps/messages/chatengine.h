@@ -30,6 +30,13 @@ class ChatEngine : public QObject
     Q_PROPERTY(QString selectedSection READ selectedSection NOTIFY selectedInfoChanged)
     Q_PROPERTY(QString selectedType READ selectedType NOTIFY selectedInfoChanged)
     Q_PROPERTY(QString selectedTopic READ selectedTopic NOTIFY selectedInfoChanged)
+    Q_PROPERTY(QString selectedSubtitle READ selectedSubtitle NOTIFY selectedInfoChanged)
+    Q_PROPERTY(QString selectedNotificationLevel READ selectedNotificationLevel NOTIFY notificationLevelChanged)
+    Q_PROPERTY(bool agentWorking READ agentWorking NOTIFY workChanged)
+    Q_PROPERTY(QString workPhaseText READ workPhaseText NOTIFY workChanged)
+    Q_PROPERTY(qint64 workStartedMs READ workStartedMs NOTIFY workChanged)
+    Q_PROPERTY(QVariantList channelPins READ channelPins NOTIFY channelPinsChanged)
+    Q_PROPERTY(bool pinsLoading READ pinsLoading NOTIFY channelPinsChanged)
     Q_PROPERTY(QStringList selectedMembers READ selectedMembers NOTIFY selectedInfoChanged)
     Q_PROPERTY(bool channelsLoaded READ channelsLoaded NOTIFY channelsChanged)
     Q_PROPERTY(bool channelsLoading READ channelsLoading NOTIFY channelsChanged)
@@ -93,6 +100,13 @@ public:
     QString selectedSection() const;
     QString selectedType() const;
     QString selectedTopic() const;
+    QString selectedSubtitle() const;
+    QString selectedNotificationLevel() const;
+    bool agentWorking() const { return m_agentWorking; }
+    QString workPhaseText() const { return m_workPhaseText; }
+    qint64 workStartedMs() const { return m_workStartedMs; }
+    QVariantList channelPins() const { return m_channelPins; }
+    bool pinsLoading() const { return m_pinsLoading; }
     QStringList selectedMembers() const;
     QString filter() const { return m_filter; }
     void setFilter(const QString &);
@@ -199,6 +213,9 @@ public:
     Q_INVOKABLE void deleteMessage(const QString &messageId);
     Q_INVOKABLE void toggleReaction(const QString &messageId, const QString &emoji);
     Q_INVOKABLE void togglePin(const QString &messageId);
+    Q_INVOKABLE void loadChannelPins(const QString &channelId);
+    Q_INVOKABLE void fetchReceipts(const QString &channelId);
+    Q_INVOKABLE void markLatestIncomingSeen();
     Q_INVOKABLE void markUnreadFrom(const QString &messageId);
     Q_INVOKABLE void clearMessageActionError();
     /// In-conversation search and jump-to-message (messagesearch.cpp).
@@ -225,6 +242,9 @@ Q_SIGNALS:
     /// What a row's menu asked for is done (`ok`) or was refused; `words` is what to tell the person, if anything.
     void rowActionFinished(const QString &id, bool ok, const QString &words);
     void stallChanged();
+    void notificationLevelChanged();
+    void workChanged();
+    void channelPinsChanged();
     /// The open conversation got a message at the end (`own`: it is the person's). The view scrolls or counts it.
     void messageAppended(bool own);
     /// Someone else's message arrived in the open conversation (for the live region).
@@ -270,6 +290,8 @@ private:
     void setAttachmentNotice(const QString &msg);
     void setMessageActionError(const QString &msg);
     void fetchPins(const QString &channelId);
+    void handleReceiptFrame(const QJsonObject &f);
+    void setWorkState(bool working, const QString &phase);
     void resetSearchState(bool keepPendingJump = false);
     void resolvePendingJump(bool loadOk = true);
     void sendLocal(const QString &localId, const QString &text, const QJsonArray &attachments = {}, const QString &threadId = {});
@@ -348,6 +370,12 @@ private:
     qint64 m_watchActivity = 0;
     QString m_stallText;
     bool m_stalled = false;
+    bool m_agentWorking = false;
+    QString m_workPhaseText;
+    qint64 m_workStartedMs = 0;
+    QVariantList m_channelPins;
+    bool m_pinsLoading = false;
+    QSet<QString> m_receiptSeenSent;
     int m_unreadAtOpen = 0;
     bool m_unreadLoaded = false;
     bool m_awaitUnread = false;

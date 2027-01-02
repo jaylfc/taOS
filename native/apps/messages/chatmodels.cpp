@@ -78,7 +78,8 @@ QHash<int, QByteArray> MessageModel::roleNames() const
             {DeletedRole, "deleted"}, {EditedRole, "edited"}, {LongRole, "isLong"}, {ExpandedRole, "expanded"},
             {ReactionsTextRole, "reactionsText"}, {ReactionsRole, "reactions"}, {ReplyCountRole, "replyCount"},
             {CreatedAtRole, "createdAt"}, {LocalRole, "isLocal"}, {PinnedRole, "pinned"},
-            {ParentIdRole, "parentId"}, {ReplyAuthorRole, "replyAuthor"}, {ReplyPreviewRole, "replyPreview"}};
+            {ParentIdRole, "parentId"}, {ReplyAuthorRole, "replyAuthor"}, {ReplyPreviewRole, "replyPreview"},
+            {ReceiptRole, "receipt"}};
 }
 
 bool MessageModel::startsRun(int row) const
@@ -158,6 +159,7 @@ QVariant MessageModel::data(const QModelIndex &i, int role) const
     case CreatedAtRole: return m.createdAt;
     case LocalRole: return !m.localId.isEmpty();
     case PinnedRole: return !m.id.isEmpty() && m_pinnedIds.contains(m.id);
+    case ReceiptRole: return m.receipt;
     case ParentIdRole: return m.threadId;
     case ReplyAuthorRole: {
         if (m.threadId.isEmpty())
@@ -420,6 +422,23 @@ void MessageModel::setPinned(const QString &id, bool pinned)
     const int row = indexOfId(id);
     if (row >= 0)
         emit dataChanged(index(row), index(row), {PinnedRole});
+}
+
+void MessageModel::setReceipt(const QString &id, const QString &state)
+{
+    const int row = indexOfId(id);
+    if (row < 0)
+        return;
+    auto rank = [](const QString &s) {
+        if (s == u"seen"_s) return 3;
+        if (s == u"delivered"_s) return 2;
+        if (s == u"sent"_s) return 1;
+        return 0;
+    };
+    if (rank(state) <= rank(m_msgs[row].receipt))
+        return;
+    m_msgs[row].receipt = state;
+    emit dataChanged(index(row), index(row), {ReceiptRole});
 }
 
 void MessageModel::setCurrentUser(const QString &uid)
