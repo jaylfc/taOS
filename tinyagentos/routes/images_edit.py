@@ -51,9 +51,9 @@ router = APIRouter()
 # image-edit service, then iopaint; fast prefers image-edit (CPU, the LaMa
 # eraser), then iopaint, then flux-fill. An install with only iopaint resolves
 # exactly as it did before image-edit existed. Since part 3 of #4491,
-# background-removal prefers image-edit on both tiers (the catalog names
-# that capability only when the service's weights are on disk); upscale
-# stays iopaint-only until later in part 3.
+# background-removal and upscale prefer image-edit on both tiers (the
+# catalog names those capabilities only when the service's weights are
+# on disk), falling back to iopaint otherwise.
 _TIER_PREFERENCE: dict[str, dict[str, list[str]]] = {
     "image-editing": {
         "quality": ["flux-fill", "image-edit", "iopaint"],
