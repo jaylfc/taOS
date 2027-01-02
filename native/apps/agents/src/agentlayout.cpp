@@ -760,7 +760,6 @@ QVariantMap AgentDirectory::dropTargetForFlatRow(int flatRow, bool lowerHalf, bo
     if (draggingGroup) {
         int groupIdx = 0;
         int curGroupIdx = -1;
-        int lastRowOfPrevGroup = -1;
         int firstRowOfGroup = -1;
         int seenGroups = 0;
         for (int i = firstNonTaos; i < n; ++i) {
@@ -773,12 +772,6 @@ QVariantMap AgentDirectory::dropTargetForFlatRow(int flatRow, bool lowerHalf, bo
                 }
             } else if (e.rowKind == u"not-grouped"_s) {
                 break;
-            }
-            if (curGroupIdx >= 0 && e.rowKind != u"not-grouped"_s) {
-                // Track the last visible member of the group containing `row`.
-                bool inSameGroup = (i == firstRowOfGroup) || (e.rowKind == u"agent"_s);
-                if (inSameGroup && i >= firstRowOfGroup)
-                    lastRowOfPrevGroup = i;
             }
         }
         if (seenGroups == 0)

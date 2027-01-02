@@ -89,6 +89,7 @@ SideList {
             id: touchOverlay
             anchors.fill: list
             z: 20
+            visible: list.visible
             PointHandler {
                 id: listTouchPoint
                 target: null

@@ -1582,6 +1582,117 @@ private Q_SLOTS:
         QVERIFY(waitFor([this] { return !m_win->property("selected").toString().isEmpty(); }, 1500));
     }
 
+    void real_touch_drag_then_mouse_click_selects_row()
+    {
+        const QString rId = u"researcher-20261101-100000"_s;
+        const QString aId = u"analyst-20261101-100000"_s;
+        const QString base = m_fake->url().toString();
+        startWindow(u"dark"_s, 393, 873, {
+            {u"view_groups"_s, QJsonArray{
+                QJsonObject{{u"id"_s, 1}, {u"name"_s, u"Research"_s}, {u"colour"_s, u"teal"_s}, {u"position"_s, 0}, {u"collapsed"_s, false}},
+                QJsonObject{{u"id"_s, 2}, {u"name"_s, u"Ops"_s}, {u"colour"_s, u"blue"_s}, {u"position"_s, 1}, {u"collapsed"_s, false}},
+            }},
+            {u"view_group_ids"_s, QJsonObject{{rId, 1}, {aId, 2}}},
+            {u"view_positions"_s, QJsonObject{{rId, 0}, {aId, 1}}},
+        });
+        QVERIFY(waitFor([this] { return m_dir->groups().size() == 2; }));
+        QQuickItem *agentList = findVisibleByName(m_win->contentItem(), u"agentList"_s);
+        QVERIFY(agentList);
+        QQuickItem *srcItem = nullptr;
+        QQuickItem *dstItem = nullptr;
+        QVERIFY(waitFor([&] {
+            QMetaObject::invokeMethod(agentList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, srcItem), Q_ARG(int, 1));
+            QMetaObject::invokeMethod(agentList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, dstItem), Q_ARG(int, 3));
+            return srcItem != nullptr && dstItem != nullptr;
+        }));
+        const QPoint startPt = srcItem->mapToScene(QPointF(srcItem->width() * 0.5, srcItem->height() * 0.5)).toPoint();
+        const QPoint endPt = dstItem->mapToScene(QPointF(dstItem->width() * 0.5, dstItem->height() * 0.75)).toPoint();
+        const int putsBefore = countPutLayouts(base);
+
+        std::unique_ptr<QPointingDevice> touch(QTest::createTouchDevice());
+        QTest::touchEvent(m_win, touch.get()).press(0, startPt, m_win);
+        QTest::qWait(500);
+        for (int s = 1; s <= 5; ++s) {
+            const QPoint pt(startPt.x() + (endPt.x() - startPt.x()) * s / 5,
+                            startPt.y() + (endPt.y() - startPt.y()) * s / 5);
+            QTest::touchEvent(m_win, touch.get()).move(0, pt, m_win);
+            QTest::qWait(15);
+        }
+        QVERIFY2(waitFor([this] { return m_dir->isDragging(); }, 1000), "touch drag did not start");
+        QTest::touchEvent(m_win, touch.get()).release(0, endPt, m_win);
+        QVERIFY2(waitFor([&] { return !m_dir->isDragging() && countPutLayouts(base) == putsBefore + 1; }, 2000),
+                 "touch drag did not commit");
+        QCOMPARE(agentList->property("suppressNextClick").toBool(), false);
+
+        // Immediately after a finger drag, a real mouseClick on an agent row must select/open it.
+        QQuickItem *rowItem = nullptr;
+        QVERIFY(waitFor([&] {
+            const int cnt = agentList->property("count").toInt();
+            for (int i = 0; i < cnt; ++i) {
+                QVariantMap info;
+                QMetaObject::invokeMethod(m_dir, "flatRowInfo", Q_RETURN_ARG(QVariantMap, info), Q_ARG(int, i));
+                if (info.value(u"rowKind"_s).toString() == u"agent"_s && info.value(u"name"_s).toString() != u"taos-agent"_s) {
+                    QMetaObject::invokeMethod(agentList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, rowItem), Q_ARG(int, i));
+                    if (rowItem)
+                        return true;
+                }
+            }
+            return false;
+        }));
+        const QPoint clickPt = rowItem->mapToScene(QPointF(rowItem->width() * 0.5, rowItem->height() * 0.5)).toPoint();
+        QTest::mouseClick(m_win, Qt::LeftButton, Qt::NoModifier, clickPt);
+        QVERIFY2(waitFor([this] { return !m_win->property("selected").toString().isEmpty(); }, 1500),
+                 "mouseClick after touch drag did not select a row");
+    }
+
+    void real_touch_release_and_immediate_press_sends_one_put()
+    {
+        const QString rId = u"researcher-20261101-100000"_s;
+        const QString aId = u"analyst-20261101-100000"_s;
+        const QString base = m_fake->url().toString();
+        startWindow(u"dark"_s, 393, 873, {
+            {u"view_groups"_s, QJsonArray{
+                QJsonObject{{u"id"_s, 1}, {u"name"_s, u"Research"_s}, {u"colour"_s, u"teal"_s}, {u"position"_s, 0}, {u"collapsed"_s, false}},
+                QJsonObject{{u"id"_s, 2}, {u"name"_s, u"Ops"_s}, {u"colour"_s, u"blue"_s}, {u"position"_s, 1}, {u"collapsed"_s, false}},
+            }},
+            {u"view_group_ids"_s, QJsonObject{{rId, 1}, {aId, 2}}},
+            {u"view_positions"_s, QJsonObject{{rId, 0}, {aId, 1}}},
+        });
+        QVERIFY(waitFor([this] { return m_dir->groups().size() == 2; }));
+        QQuickItem *agentList = findVisibleByName(m_win->contentItem(), u"agentList"_s);
+        QVERIFY(agentList);
+        QQuickItem *srcItem = nullptr;
+        QQuickItem *dstItem = nullptr;
+        QVERIFY(waitFor([&] {
+            QMetaObject::invokeMethod(agentList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, srcItem), Q_ARG(int, 1));
+            QMetaObject::invokeMethod(agentList, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, dstItem), Q_ARG(int, 3));
+            return srcItem != nullptr && dstItem != nullptr;
+        }));
+        const QPoint startPt = srcItem->mapToScene(QPointF(srcItem->width() * 0.5, srcItem->height() * 0.5)).toPoint();
+        const QPoint endPt = dstItem->mapToScene(QPointF(dstItem->width() * 0.5, dstItem->height() * 0.75)).toPoint();
+        const int putsBefore = countPutLayouts(base);
+
+        std::unique_ptr<QPointingDevice> touch(QTest::createTouchDevice());
+        QTest::touchEvent(m_win, touch.get()).press(0, startPt, m_win);
+        QTest::qWait(500);
+        for (int s = 1; s <= 5; ++s) {
+            const QPoint pt(startPt.x() + (endPt.x() - startPt.x()) * s / 5,
+                            startPt.y() + (endPt.y() - startPt.y()) * s / 5);
+            QTest::touchEvent(m_win, touch.get()).move(0, pt, m_win);
+            QTest::qWait(15);
+        }
+        QVERIFY2(waitFor([this] { return m_dir->isDragging(); }, 1000), "touch drag did not start");
+
+        // Release and immediately press again WITHOUT running the event loop in between.
+        QTest::touchEvent(m_win, touch.get()).release(0, endPt, m_win);
+        QTest::touchEvent(m_win, touch.get()).press(0, startPt, m_win);
+        QTest::touchEvent(m_win, touch.get()).release(0, startPt, m_win);
+        QTest::qWait(300);
+
+        QVERIFY2(!m_dir->isDragging(), "isDragging still true after release+immediate press");
+        QCOMPARE(countPutLayouts(base), putsBefore + 1);
+    }
+
     void real_mouse_hold_1500ms_no_menu_then_move_drags()
     {
         const QString rId = u"researcher-20261101-100000"_s;

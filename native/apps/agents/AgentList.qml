@@ -295,7 +295,10 @@ ListView {
     }
 
     function touchBegin(px, py) {
-        touchEndTimer.stop()
+        if (touchEndTimer.running) {
+            touchEndTimer.stop()
+            finishTouchEnd()
+        }
         touchActive = true
         touchWasCanceled = false
         touchDragCanceled = false
@@ -411,6 +414,7 @@ ListView {
                 list.openMenu(info.name, aItem || list, null)
             }
         }
+        suppressNextClick = false
         list.interactive = true
     }
 

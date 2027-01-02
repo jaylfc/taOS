@@ -734,6 +734,46 @@ private Q_SLOTS:
         finger(w.get(), QPoint(120, 95));
         QCOMPARE(itemNamed(w->contentItem(), u"cut"_s)->property("n").toInt(), 0);
     }
+
+    void aPassiveHandlerOverlayDoesNotHideAButton()
+    {
+        KitProbe k;
+        auto w = k.window(540, 1200,
+                          u"Item { anchors.fill: parent\n"
+                          "TaosButton { objectName: \"btn\"; x: 100; y: 100; text: \"Open\" }\n"
+                          "Item { anchors.fill: parent; z: 20; PointHandler { target: null } HoverHandler {} } }"_s);
+        QVERIFY(w);
+        const touch::Result r = touch::walk(w.get(), u"(kit)"_s, u"passive-overlay"_s);
+        QVERIFY2(r.error.isEmpty(), qPrintable(r.error));
+        QVERIFY2(r.phone.behind.isEmpty(), qPrintable(r.phone.behind.join(u"; "_s)));
+        QCOMPARE(r.phone.pressables, 1);
+    }
+
+    void aPassiveHandlerOverlayWithTapHandlerIsReported()
+    {
+        KitProbe k;
+        auto w = k.window(540, 1200,
+                          u"Item { anchors.fill: parent\n"
+                          "TaosButton { objectName: \"btn\"; x: 100; y: 100; text: \"Open\" }\n"
+                          "Item { anchors.fill: parent; z: 20; PointHandler { target: null } TapHandler {} } }"_s);
+        QVERIFY(w);
+        const touch::Result r = touch::walk(w.get(), u"(kit)"_s, u"passive-plus-tap"_s);
+        QVERIFY2(r.error.isEmpty(), qPrintable(r.error));
+        QVERIFY2(!r.phone.behind.isEmpty(), "expected TapHandler overlay to hide the button");
+    }
+
+    void anOpaqueMouseAreaOverlayIsReported()
+    {
+        KitProbe k;
+        auto w = k.window(540, 1200,
+                          u"Item { anchors.fill: parent\n"
+                          "TaosButton { objectName: \"btn\"; x: 100; y: 100; text: \"Open\" }\n"
+                          "MouseArea { anchors.fill: parent; z: 20 } }"_s);
+        QVERIFY(w);
+        const touch::Result r = touch::walk(w.get(), u"(kit)"_s, u"mousearea-overlay"_s);
+        QVERIFY2(r.error.isEmpty(), qPrintable(r.error));
+        QVERIFY2(!r.phone.behind.isEmpty(), "expected MouseArea overlay to hide the button");
+    }
 };
 
 TOUCH_MAIN(TstTouchKit)
