@@ -74,6 +74,7 @@ public:
 
     void setEntries(const QList<AgentListEntry> &next);
     int indexOfKey(const QString &key) const;
+    const QList<AgentListEntry> &entries() const { return m_entries; }
 
 private:
     QList<AgentListEntry> m_entries;

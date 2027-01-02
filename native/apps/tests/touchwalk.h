@@ -111,10 +111,32 @@ inline bool isControl(const QQuickItem *i)
         || i->inherits("QQuickRangeSlider") || i->inherits("QQuickSpinBox");
 }
 
+/// True when `i` is a plain QQuickItem whose pointer handlers are all passive (PointHandler or HoverHandler).
+inline bool isPassiveHandlerLayer(const QQuickItem *i)
+{
+    const QMetaObject *mo = i->metaObject();
+    if (mo != &QQuickItem::staticMetaObject) {
+        const QByteArray name(mo->className());
+        if (!name.startsWith("QQuickItem_QML_"))
+            return false;
+    }
+    bool hasHandler = false;
+    for (const QObject *c : i->children()) {
+        if (!c->inherits("QQuickPointerHandler"))
+            continue;
+        hasHandler = true;
+        if (!c->inherits("QQuickPointHandler") && !c->inherits("QQuickHoverHandler"))
+            return false;
+    }
+    return hasHandler;
+}
+
 /// True when the item takes a press that lands on it.
 inline bool takesPress(const QQuickItem *i)
 {
     if (i->inherits("QQuickOverlay"))
+        return false;
+    if (isPassiveHandlerLayer(i))
         return false;
     if (i->inherits("QQuickMouseArea") && !i->property("enabled").toBool())   // MouseArea has its own `enabled`
         return false;
@@ -434,7 +456,7 @@ struct Walker {
         const bool disabled = !i->isEnabled() || (i->inherits("QQuickMouseArea") && !i->property("enabled").toBool());
         // takesPress() without its own look at `enabled`
         const bool wouldTake = !i->inherits("QQuickOverlay") && !i->inherits("QQuickText") && !i->inherits("QQuickFlickable")
-            && ((i->acceptedMouseButtons() & Qt::LeftButton) || hasTapHandler(i));
+            && !isPassiveHandlerLayer(i) && ((i->acceptedMouseButtons() & Qt::LeftButton) || hasTapHandler(i));
         const QRectF bound = sceneRect(i).adjusted(-minHit, -minHit, minHit, minHit);
         if ((disabled ? wouldTake : takesPress(i)) && bound.intersects(area))
             out << Hit{i, clips, disabled, bound};

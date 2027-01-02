@@ -82,6 +82,48 @@ SideList {
             onChosen: (name) => side.chosen(name)
         }
 
+        // Transparent sibling above the list holding ONLY a passive PointHandler (takes no exclusive grab).
+        // Native ListView momentum flicking, AgentRow pressed state, customGroupMore_N (...), and GroupHeader taps
+        // all pass straight through untouched.
+        Item {
+            id: touchOverlay
+            anchors.fill: list
+            z: 20
+            visible: list.visible
+            PointHandler {
+                id: listTouchPoint
+                target: null
+                acceptedDevices: PointerDevice.TouchScreen | PointerDevice.Stylus
+                grabPermissions: PointerHandler.ApprovesTakeOverByAnything
+                enabled: list.visible
+                onGrabChanged: (transition, point) => {
+                    // On QEvent::TouchCancel, Qt 6.8 PointHandler emits UngrabPassive with
+                    // point.state === Updated (2) instead of Released (8), after activeChanged(false).
+                    if (transition === PointerDevice.CancelGrabExclusive
+                        || transition === PointerDevice.CancelGrabPassive
+                        || ((transition === PointerDevice.UngrabExclusive
+                             || transition === PointerDevice.UngrabPassive)
+                            && point.state !== EventPoint.Released)) {
+                        list.onTouchCancel()
+                    }
+                }
+                onCanceled: {
+                    list.onTouchCancel()
+                }
+                onPointChanged: {
+                    if (active)
+                        list.touchMove(point.position.x, point.position.y)
+                }
+                onActiveChanged: {
+                    if (active) {
+                        list.touchBegin(point.pressPosition.x, point.pressPosition.y)
+                    } else {
+                        list.touchEnd()
+                    }
+                }
+            }
+        }
+
         EmptyState {
             objectName: "noMatches"
             anchors.centerIn: parent
@@ -244,6 +286,70 @@ SideList {
         PillButton {
             text: qsTr("Dismiss")
             onClicked: side.dir.clearViewActionError()
+        }
+    }
+
+    // Undo bar shown after a drag reorder (auto-dismisses after 6s).
+    Rectangle {
+        id: dragUndoBar
+        objectName: "dragUndoBar"
+        Layout.fillWidth: true
+        Layout.leftMargin: 8
+        Layout.rightMargin: 8
+        visible: side.dir.undoAvailable
+        implicitHeight: undoRow.implicitHeight + Look.space2 * 2
+        radius: Look.radiusControl
+        color: Look.surface
+        border.width: 1
+        border.color: Look.hairline
+        Accessible.role: Accessible.AlertMessage
+        Accessible.name: side.dir.undoLabel
+
+        Timer {
+            id: undoTimer
+            interval: 6000
+            repeat: false
+            running: side.dir.undoAvailable
+            onTriggered: side.dir.dismissUndo()
+        }
+        Connections {
+            target: side.dir
+            function onUndoChanged() {
+                if (side.dir.undoAvailable)
+                    undoTimer.restart()
+                else
+                    undoTimer.stop()
+            }
+        }
+
+        RowLayout {
+            id: undoRow
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.leftMargin: Look.space3
+            anchors.rightMargin: Look.space2
+            spacing: Look.space2
+            TaosText {
+                Layout.fillWidth: true
+                text: side.dir.undoLabel
+                elide: Text.ElideRight
+                font.pixelSize: Look.small
+                color: Look.text
+            }
+            PillButton {
+                objectName: "dragUndoButton"
+                text: qsTr("Undo")
+                variant: "primary"
+                onClicked: side.dir.undoLastDrag()
+            }
+            RoundButton {
+                objectName: "dragUndoDismiss"
+                size: side.touch ? Look.minHit : 26
+                glyph: "x"
+                accessibleName: qsTr("Dismiss undo")
+                onClicked: side.dir.dismissUndo()
+            }
         }
     }
 
