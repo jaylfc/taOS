@@ -72,6 +72,8 @@ class Settings:
     threads: int = field(default_factory=default_threads)
     max_upload_bytes: int = 20 * 1024 * 1024
     max_dimension: int = 8192
+    max_result_dimension: int = 8192
+    max_upscale_tiles: int = 64
     host: str = "127.0.0.1"
     port: int = 30910
     max_waiting: int = 1
@@ -92,6 +94,10 @@ class Settings:
             raise ValueError("TAOS_IMAGE_EDIT_MAX_UPLOAD_MB must be >= 1")
         if self.max_dimension < 1:
             raise ValueError("TAOS_IMAGE_EDIT_MAX_DIMENSION must be >= 1")
+        if self.max_result_dimension < 1:
+            raise ValueError("TAOS_IMAGE_EDIT_MAX_RESULT_DIMENSION must be >= 1")
+        if self.max_upscale_tiles < 1:
+            raise ValueError("TAOS_IMAGE_EDIT_MAX_UPSCALE_TILES must be >= 1")
         if self.unload_after_seconds < 0:
             raise ValueError("TAOS_IMAGE_EDIT_UNLOAD_AFTER_SECONDS must be >= 0")
 
@@ -115,6 +121,10 @@ class Settings:
         values["threads"] = _env_int(env, "TAOS_IMAGE_EDIT_THREADS", default_threads())
         values["max_upload_bytes"] = _env_int(env, "TAOS_IMAGE_EDIT_MAX_UPLOAD_MB", 20) * 1024 * 1024
         values["max_dimension"] = _env_int(env, "TAOS_IMAGE_EDIT_MAX_DIMENSION", 8192)
+        values["max_result_dimension"] = _env_int(
+            env, "TAOS_IMAGE_EDIT_MAX_RESULT_DIMENSION", 8192
+        )
+        values["max_upscale_tiles"] = _env_int(env, "TAOS_IMAGE_EDIT_MAX_UPSCALE_TILES", 64)
         if env.get("TAOS_IMAGE_EDIT_HOST"):
             values["host"] = env["TAOS_IMAGE_EDIT_HOST"]
         values["allow_non_loopback"] = (

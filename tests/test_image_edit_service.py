@@ -50,8 +50,10 @@ def test_models_lists_lama_with_licence(tmp_path):
     resp = client.get("/v1/models")
     assert resp.status_code == 200
     models = resp.json()["models"]
-    assert len(models) == 1
-    model = models[0]
+    # The bundled upscale weights (part 3 of #4491) are present in the
+    # package, so realesr is listed alongside lama from the start.
+    assert {m["id"] for m in models} == {"lama", "realesr"}
+    model = next(m for m in models if m["id"] == "lama")
     assert model["id"] == "lama"
     assert model["op"] == "inpaint"
     # Carve/LaMa-ONNX model card, re-checked when the weights were pinned.

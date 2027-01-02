@@ -53,12 +53,14 @@ def _touch_weights(tmp_path: Path, weights) -> None:
 def test_models_omits_u2net_until_its_weights_are_present(tmp_path):
     client = make_client(tmp_path)
     ids = [m["id"] for m in client.get("/v1/models").json()["models"]]
-    assert ids == ["lama"]
+    # realesr is listed from the start: its weights are bundled with
+    # the service (part 3, second PR), so they are really present.
+    assert ids == ["lama", "realesr"]
 
     _touch_weights(tmp_path, weights_mod.U2NET)
     client = make_client(tmp_path)
     models = {m["id"]: m for m in client.get("/v1/models").json()["models"]}
-    assert set(models) == {"lama", "u2net"}
+    assert set(models) == {"lama", "u2net", "realesr"}
     u2net = models["u2net"]
     assert u2net["op"] == "remove-bg"
     # U-2-Net's own LICENSE, re-checked when the weights were pinned.
@@ -69,12 +71,13 @@ def test_models_omits_u2net_until_its_weights_are_present(tmp_path):
 
 def test_health_models_lists_only_models_with_weights_present(tmp_path):
     client = make_client(tmp_path)
-    assert client.get("/health").json()["models"] == {}
+    # Only the bundled upscale weights are present in a fresh model dir.
+    assert set(client.get("/health").json()["models"]) == {"realesr"}
 
     _touch_weights(tmp_path, weights_mod.U2NET)
     client = make_client(tmp_path)
     models = client.get("/health").json()["models"]
-    assert set(models) == {"u2net"}
+    assert set(models) == {"u2net", "realesr"}
     assert models["u2net"] == {"weights_present": True, "loaded": False}
 
 

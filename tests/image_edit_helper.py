@@ -113,3 +113,36 @@ def image_and_mask(width=200, height=160):
     mask = np.zeros((height, width), dtype=np.uint8)
     mask[height // 4 : 3 * height // 4, width // 4 : 3 * width // 4] = 255
     return pixels, mask
+
+
+
+
+class FakeUpscaleSession:
+    """Stand-in for the SRVGGNetCompact session: nearest-neighbour 4x.
+
+    Deterministic and exactly checkable: every input pixel becomes a
+    4x4 block of the same value, so the service's tiling and its 2x
+    downscale can be asserted pixel for pixel.
+    """
+
+    def __init__(self):
+        self.calls = 0
+
+    @property
+    def input_names(self):
+        return ("input",)
+
+    def run(self, feeds):
+        self.calls += 1
+        arr = np.asarray(feeds["input"], dtype=np.float32)
+        return [np.repeat(np.repeat(arr, 4, axis=2), 4, axis=3)]
+
+
+def make_upscale_client(settings, engine=None, session=None):
+    """TestClient with a fake-session upscale engine wired in."""
+    from image_edit.upscale import UpscaleEngine
+
+    session = session or FakeUpscaleSession()
+    engine = engine or UpscaleEngine(session_factory=lambda: session)
+    app = create_app(settings, upscale_engine=engine)
+    return TestClient(app), session

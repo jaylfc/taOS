@@ -139,7 +139,8 @@ async def test_remove_bg_route_surfaces_a_refused_size(tmp_path):
         return_value=httpx.Response(413, json={"error": "image dimensions exceed the 8192 px limit"}))
     catalog = _FakeCatalog({"background-removal": [_backend("ie", "image-edit")]})
     result = await remove_background(_route_request(tmp_path, catalog), RemoveBgRequest(image_ref="src.png"))
-    assert result.status_code == 502
+    assert result.status_code == 413
+    assert json.loads(result.body)["error"] == "image dimensions exceed the 8192 px limit"
     assert sorted(p.name for p in user_images_dir.iterdir()) == ["src.png"]
 
 

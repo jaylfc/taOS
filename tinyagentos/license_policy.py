@@ -66,6 +66,10 @@ _PERMISSIVE_NAMES = (
     "MPL-2.0", "AGPL-3.0", "AGPL-3.0-or-later", "GPL-3.0", "GPL-3.0-or-later",
     "LGPL-2.1", "LGPL-3.0", "CC-BY-4.0", "CC0-1.0", "Unlicense", "PSF-2.0",
     "0BSD", "Zlib",
+    # The image-edit service's combined weights label (its manifest
+    # names each model's licence): every component is permissive,
+    # so the composite is too.
+    "Apache-2.0 (LaMa, U2-Net), BSD-3-Clause (Real-ESRGAN)",
 )
 PERMISSIVE = frozenset(_key(n) for n in _PERMISSIVE_NAMES)
 

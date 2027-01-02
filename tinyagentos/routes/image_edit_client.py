@@ -12,6 +12,7 @@ import base64
 import io
 
 import httpx
+from fastapi.responses import JSONResponse
 from PIL import Image, ImageOps
 
 
@@ -50,6 +51,22 @@ def _require_image(resp: httpx.Response) -> bytes:
     if is_image_type or _looks_like_image(content):
         return content
     raise RuntimeError(f"IOPaint returned non-image response: {resp.text[:300]}")
+
+
+def _refusal_response(exc: httpx.HTTPStatusError) -> JSONResponse | None:
+    """The service's own refusal, when it sent one: a 413 whose JSON body
+    carries an ``error`` string (an oversize picture or result, with the
+    limit in the text). Surface it unchanged at 413 so the user sees the
+    reason; any other status error keeps the route's generic 502."""
+    if exc.response.status_code != 413:
+        return None
+    try:
+        body = exc.response.json()
+    except ValueError:
+        return None
+    if isinstance(body, dict) and isinstance(body.get("error"), str) and body["error"]:
+        return JSONResponse({"error": body["error"]}, status_code=413)
+    return None
 
 
 # The service's upload limit (services/image-edit MAX_UPLOAD_BYTES, 20 MiB):
@@ -108,9 +125,10 @@ class ImageEditClient:
     Endpoints (services/image-edit):
       POST /v1/inpaint   — JSON {image, mask} base64 in, PNG bytes out.
       POST /v1/remove-bg — JSON {image} base64 in, PNG bytes out (part 3).
+      POST /v1/upscale   — JSON {image, scale} base64 in, PNG bytes out (part 3).
     The mirror of :class:`IOPaintClient.inpaint` so ``edit_image`` can call
     either with identical arguments. The service has no outpaint (it
-    cannot grow the canvas); upscale arrives later in part 3.
+    cannot grow the canvas).
     """
 
     def __init__(self, base_url: str, *, timeout: float = 300.0):
@@ -147,6 +165,19 @@ class ImageEditClient:
             resp.raise_for_status()
             return _require_image(resp)
 
+    async def upscale(self, image_b64: str, scale: int) -> bytes:
+        # Same EXIF step as erase and remove-bg: the service upscales
+        # the picture as viewed, so a turned phone photo is uprighted
+        # before it is sent. Off the event loop, like the others.
+        payload = {
+            "image": await asyncio.to_thread(_upright_for_edit, image_b64),
+            "scale": scale,
+        }
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            resp = await client.post(f"{self.base}/v1/upscale", json=payload)
+            resp.raise_for_status()
+            return _require_image(resp)
+
 
 # The no-backend answers the edit routes return, per operation. Kept here
 # so images_edit.py stays within its size baseline; the route module
@@ -155,11 +186,6 @@ _NO_BACKEND = {
     "error": "No image-editing backend installed. Install Image Edit from the Store."
 }
 
-# upscale is served by IOPaint only (the image-edit service grows that
-# endpoint later in part 3 of #4491), so its advice names it.
-_NO_BACKEND_IOPAINT = {
-    "error": "No image-editing backend installed. Install IOPaint from the Store."
-}
 
 # Outpaint needs a backend that can grow the canvas; when only the
 # image-edit service is installed it is filtered out of selection, and the
