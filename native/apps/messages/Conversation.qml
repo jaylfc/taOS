@@ -598,9 +598,9 @@ Item {
             }
             Repeater {
                 model: [
-                    { id: "all", label: qsTr("All messages"), glyph: "bell" },
-                    { id: "mentions", label: qsTr("Mentions only"), glyph: "at" },
-                    { id: "muted", label: qsTr("Muted"), glyph: "bell-off" }
+                    { id: "all", label: qsTr("All messages"), iconKind: "bell" },
+                    { id: "mentions", label: qsTr("Mentions only"), iconKind: "at" },
+                    { id: "muted", label: qsTr("Muted"), iconKind: "bell-off" }
                 ]
                 delegate: C.AbstractButton {
                     id: nOpt
@@ -622,8 +622,9 @@ Item {
                         id: nRow
                         anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10
                         spacing: 10
-                        Glyph { visible: nOpt.modelData.glyph !== "at"; name: nOpt.modelData.glyph === "at" ? "bell" : nOpt.modelData.glyph; size: 16; color: Look.textSecondary }
-                        MIcon { visible: nOpt.modelData.glyph === "at"; name: "at"; size: 16; color: Look.textSecondary }
+                        Glyph { visible: nOpt.modelData.iconKind === "bell"; name: "bell"; size: 16; color: Look.textSecondary }
+                        Glyph { visible: nOpt.modelData.iconKind === "bell-off"; name: "bell-off"; size: 16; color: Look.textSecondary }
+                        MIcon { visible: nOpt.modelData.iconKind === "at"; name: "at"; size: 16; color: Look.textSecondary }
                         TaosText { Layout.fillWidth: true; text: nOpt.modelData.label; font.pixelSize: Look.line }
                         Glyph { name: "check"; size: 16; color: Look.accent; visible: chatMoreMenu.level === nOpt.modelData.id }
                     }

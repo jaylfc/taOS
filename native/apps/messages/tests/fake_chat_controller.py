@@ -452,8 +452,6 @@ class H(fc.H):
 
     def r_PATCH(self, path, q):
         body = self.body()
-        if self.change("PATCH", path, body):
-            return None
         if path == "/api/chat/receipts":
             mid = body.get("message_id", "")
             if not mid:
@@ -463,6 +461,8 @@ class H(fc.H):
             with lk:
                 chat.setdefault("receipt_patches", []).append(mid)
             return self.send_json({"status": "marked"})
+        if self.change("PATCH", path, body):
+            return None
         if path.startswith("/api/chat/messages/"):
             mid = path.split("/")[4]
             updated = None
