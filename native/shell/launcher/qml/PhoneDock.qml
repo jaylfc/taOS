@@ -8,6 +8,7 @@ Item {
     id: d
     objectName: "phoneDock"
     readonly property int places: Launcher.menu.dockPlaces
+    property bool tileBlocked: false
     Accessible.role: Accessible.List
     Accessible.name: qsTr("Dock")
 
@@ -28,8 +29,8 @@ Item {
                 appId: model.appId; name: model.name; icon: model.icon; hasIcon: model.hasIcon
                 locationLabel: model.locationLabel; locationKind: model.locationKind
                 selected: Launcher.menu.zone === "pinned" && Launcher.menu.index === place
-                onActivated: Launcher.menu.activate("pinned", place)
-                onContextRequested: Launcher.menu.openContextFor("pinned", place)
+                onActivated: if (!d.tileBlocked) Launcher.menu.activate("pinned", place)
+                onContextRequested: if (!d.tileBlocked) Launcher.menu.openContextFor("pinned", place)
                 onHovered: Launcher.menu.hover("pinned", place)
             }
         }

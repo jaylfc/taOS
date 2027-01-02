@@ -3,6 +3,7 @@
 // native scrolling, letter rail with bubble, grab bar, sort restore, and reduce motion.
 #include <QAccessible>
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickView>
@@ -197,10 +198,11 @@ private slots:
         QVERIFY2(tile("Echo") && tile("Echo")->isVisible(), "pinned tile hidden at openAmount=0.5!");
         const QImage halfImg = m_view->grabWindow().convertToFormat(QImage::Format_RGB32);
         const QColor halfPx = halfImg.pixelColor(sample);
-        // Must be dimmed smoothly (not identical to solid panel ground, not hidden).
+        // Must be dimmed by ~20% (0.4 * 0.5) toward Style.scrim, not hidden or opaque.
+        QVERIFY2(halfPx != closedPx, "pinned tile not dimmed at openAmount=0.5");
         QVERIFY2(halfPx != QColor(0, 0, 0), "pinned tile became pure black at half-open");
-        QVERIFY2(qAbs(halfPx.red() - closedPx.red()) < 160 || qAbs(halfPx.green() - closedPx.green()) < 160,
-                 "pinned tile abruptly replaced at half-open");
+        const int diff = qAbs(halfPx.red() - closedPx.red()) + qAbs(halfPx.green() - closedPx.green()) + qAbs(halfPx.blue() - closedPx.blue());
+        QVERIFY2(diff >= 2 && diff < 260, qPrintable(QStringLiteral("unexpected dim delta %1 (%2 -> %3)").arg(diff).arg(closedPx.name(), halfPx.name())));
         QCOMPARE(root()->property("overWallpaper").toBool(), true);
     }
 
@@ -354,6 +356,108 @@ private slots:
         load({ 393, 873 }, 12, true);
         touchTap(text("All apps"));
         QCOMPARE(openAmount(), 1.0);
+    }
+
+    QStringList started() { return QDir(m_tmp.path()).entryList({ "started-*" }); }
+    QQuickItem *drawerTile(const QString &n) {
+        return pointertest::findItem(named("phoneDrawer"), [n](QQuickItem *i) {
+            return has(i, "appId") && i->property("name").toString() == n;
+        });
+    }
+
+    void p1_pullDownOnATileStartsNothing() {
+        load({ 393, 873 }, 12, false);
+        touchTap(text("All apps")); QTRY_VERIFY(openAmount() >= 0.99); QTest::qWait(100);
+        const QPoint c = centre(drawerTile("Alpha"));
+        touchSwipe(c, c + QPoint(0, 300), 10, 16);
+        QTest::qWait(300);
+        QCOMPARE(started().join(","), QString());
+        QCOMPARE(openAmount(), 0.0);
+    }
+    void p2_shortSwipeOnTheDockStartsNothing() {
+        load({ 393, 873 }, 12, false);
+        QQuickItem *d = item([](QQuickItem *i) {
+            return has(i, "showName") && !i->property("showName").toBool() && i->property("name").toString() == "Bravo";
+        });
+        QVERIFY(d);
+        const QPoint c = centre(d) + QPoint(0, 15);
+        touchSwipe(c, c - QPoint(0, 35), 5, 16);
+        QTest::qWait(300);
+        QCOMPARE(started().join(","), QString());
+    }
+    void p3_grabBarFollowsTheFinger() {
+        load({ 393, 873 }, 12, false);
+        touchTap(text("All apps")); QTRY_VERIFY(openAmount() >= 0.99); QTest::qWait(100);
+        const QPoint c = centre(named("drawerGrab"));
+        touchPress(c);
+        for (int i = 1; i <= 10; ++i) touchMove(c + QPoint(0, i * 25), 16);
+        const qreal a = openAmount();
+        touchRelease(c + QPoint(0, 250));
+        QVERIFY2(a < 0.9, qPrintable(QString::number(a)));
+    }
+    void p4_shortFastFlickOpens() {
+        load({ 393, 873 }, 12, false);
+        touchSwipe({ 196, 520 }, { 196, 400 }, 6, 8);
+        QTRY_VERIFY(openAmount() >= 0.99);
+    }
+    void p5_movedThenHeldStillFallsBack() {
+        load({ 393, 873 }, 12, false);
+        touchPress({ 196, 520 });
+        for (int i = 1; i <= 6; ++i) touchMove({ 196, 520 - 20 * i }, 8);
+        QTest::qWait(700);
+        touchRelease({ 196, 400 });
+        QTest::qWait(400);
+        QCOMPARE(openAmount(), 0.0);
+    }
+    void p6_arrowKeysKeepTheChosenAppInView() {
+        load({ 393, 873 }, 12, true);
+        touchTap(text("All apps")); QTRY_VERIFY(openAmount() >= 0.99); QTest::qWait(100);
+        for (int i = 0; i < 25; ++i) QTest::keyClick(m_view.get(), Qt::Key_Down);
+        QTest::qWait(200);
+        QQuickItem *sel = pointertest::findItem(named("phoneDrawer"), [](QQuickItem *i) {
+            return has(i, "appId") && i->property("selected").toBool();
+        });
+        QVERIFY2(sel, "nothing is chosen");
+        QVERIFY2(place(sel).bottom() <= 873 && place(sel).top() >= 0, qPrintable(QString::number(place(sel).top())));
+    }
+    void p7_groundDoesNotJump() {
+        load({ 393, 873 }, 12, true);
+        QQuickItem *page = named("phonePage");
+        const auto px = [&](qreal a) { page->setProperty("openAmount", a); QTest::qWait(80); return m_view->grabWindow().pixelColor(3, 3); };
+        const QColor a = px(0.99), b = px(1.0);
+        QVERIFY2(qAbs(a.red() - b.red()) + qAbs(a.green() - b.green()) + qAbs(a.blue() - b.blue()) < 30,
+                 qPrintable(a.name() + " -> " + b.name()));
+    }
+    void p8_time150Apps() {
+        QTemporaryDir bigTmp;
+        QDir().mkpath(bigTmp.path() + "/apps");
+        for (int i = 0; i < 150; ++i) {
+            const QChar letter('A' + (i % 26));
+            const QString id = QStringLiteral("app%1").arg(i, 3, 10, QChar('0'));
+            QFile f(bigTmp.path() + "/apps/" + id + ".desktop");
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(QStringLiteral("[Desktop Entry]\nType=Application\nName=%1 App %2\nExec=true\nCategories=Utility;\n")
+                    .arg(letter).arg(i).toUtf8());
+        }
+        auto apps = std::make_shared<AppsProvider>(m_frec, QStringList{ bigTmp.path() + "/apps" }, "C", QStringList{});
+        SearchEngine eng;
+        eng.addProvider(apps);
+        apps->prepare();
+        auto menu = std::make_shared<AppMenu>(apps, m_frec, AppMenu::Paths{ bigTmp.path() + "/start.json", bigTmp.path() + "/dock.json" }, false);
+        auto origApps = m_apps;
+        auto origMenu = m_menu;
+        m_apps = apps;
+        m_menu = menu;
+        m_c->setMenu(m_menu, std::make_shared<ActionMenu>([](const QString &) { return true; }));
+        load({ 393, 873 }, 0, true);
+        QElapsedTimer t; t.start();
+        named("phonePage")->setProperty("openAmount", 0.01);
+        const qint64 ms = t.elapsed();
+        qInfo("first step %lld ms for 150 apps", ms);
+        m_apps = origApps;
+        m_menu = origMenu;
+        m_c->setMenu(m_menu, std::make_shared<ActionMenu>([](const QString &) { return true; }));
+        QVERIFY2(ms < 8, qPrintable(QStringLiteral("first step took %1 ms (>= 8 ms)").arg(ms)));
     }
 
     void capture_jmk46h_shots() {

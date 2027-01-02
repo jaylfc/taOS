@@ -11,13 +11,13 @@ Item {
     readonly property int bottomEdgeGuard: 24   // KWin overview owns the lowest 24 px
     property real openAmount: 0                 // 0 = home page, 1 = all-apps drawer open
     readonly property bool allOpen: openAmount >= 0.999
-    property bool drawerActive: false           // true once movement leaves 0 until returned to 0
+    property bool drawerSettledOpen: false      // true once fully open (sort/layout synced after slide)
     property string savedSort: ""
     property bool opening: false
     property bool scrollingGrid: false
-    property real gridStartY: 0
-    property bool openCanceled: false
+    property bool suppressTiles: false
     property real openStartY: 0
+    property real openStartAmount: 0
     readonly property real edge: Style.space(12)
     readonly property real gap: Style.space(8)
     readonly property bool pageOn: openAmount < 0.999 && !Launcher.actionsMode
@@ -42,18 +42,22 @@ Item {
     function goHome() {
         slideAnim.stop()
         openAmount = 0
+        suppressTiles = false
         grid.positionViewAtBeginning()
     }
 
+    // Drawer displays pre-built allAzRows from frame 1 (zero rebuild stutter during swipe).
+    // Sync sort/layout only once settled open, and restore the user's previous sort on close.
     onOpenAmountChanged: {
-        if (openAmount > 0.001 && !drawerActive) {
-            drawerActive = true
+        if (openAmount >= 0.999 && !drawerSettledOpen) {
+            drawerSettledOpen = true
             savedSort = Launcher.menu.sort
             Launcher.menu.setSort("az")
             Launcher.menu.setLayout("phone-all")
-            drawer.resetScroll()
-        } else if (openAmount <= 0.001 && drawerActive) {
-            drawerActive = false
+            Launcher.menu.setColumns("all", 4)
+            drawer.forceActiveFocus()
+        } else if (openAmount <= 0.001 && drawerSettledOpen) {
+            drawerSettledOpen = false
             if (savedSort !== "") {
                 Launcher.menu.setSort(savedSort)
                 savedSort = ""
@@ -105,8 +109,8 @@ Item {
             appId: model.appId; name: model.name; icon: model.icon; hasIcon: model.hasIcon
             locationLabel: model.locationLabel; locationKind: model.locationKind
             selected: Launcher.menu.zone === "pinned" && Launcher.menu.index === place
-            onActivated: if (!m.opening && m.openAmount <= 0.001) Launcher.menu.activate("pinned", place)
-            onContextRequested: if (!m.opening && m.openAmount <= 0.001) Launcher.menu.openContextFor("pinned", place)
+            onActivated: if (!m.opening && !m.suppressTiles && m.openAmount <= 0.001) Launcher.menu.activate("pinned", place)
+            onContextRequested: if (!m.opening && !m.suppressTiles && m.openAmount <= 0.001) Launcher.menu.openContextFor("pinned", place)
             onHovered: Launcher.menu.hover("pinned", place)
         }
     }
@@ -127,11 +131,12 @@ Item {
         anchors.horizontalCenter: parent.horizontalCenter
         y: dock.y - m.gap - height
         text: qsTr("All apps")
-        onPressed: m.openDrawer()
+        onPressed: if (!m.suppressTiles) m.openDrawer()
     }
     PhoneDock {
         id: dock
         visible: m.pageOn
+        tileBlocked: m.opening || m.suppressTiles || m.openAmount > 0.001
         width: Math.min(parent.width - 2 * m.edge, Style.space(516))
         height: Style.space(84)
         anchors.horizontalCenter: parent.horizontalCenter
@@ -147,8 +152,6 @@ Item {
         Accessible.ignored: true
     }
 
-    // One passive PointHandler overlay above the page: sees touches starting on tiles, dock, or bare wallpaper,
-    // never blocks tap/long-press, respects lowest 24 px and scrollable grid.
     Timer {
         id: openEndTimer
         interval: 0
@@ -156,21 +159,23 @@ Item {
         onTriggered: {
             const wasScrolling = m.scrollingGrid
             const wasOpening = m.opening
+            const curAmt = m.openAmount
+            const vel = openPoint.releaseVelocity()
             m.scrollingGrid = false
             m.opening = false
-            if (wasScrolling) return
-            if (wasOpening) {
-                const curAmt = m.openAmount
-                if (openPoint.canceled)
-                    m.animateDrawerTo(0)
-                else if (curAmt >= 0.28 || openPoint.velY < -450)
-                    m.animateDrawerTo(1)
-                else
-                    m.animateDrawerTo(0)
-            }
+            m.suppressTiles = false
+            if (wasScrolling || !wasOpening) return
+            if (openPoint.canceled)
+                m.animateDrawerTo(0)
+            else if (curAmt >= 0.28 || vel < -450)
+                m.animateDrawerTo(1)
+            else
+                m.animateDrawerTo(0)
         }
     }
 
+    // Passive PointHandler overlay above the page: sees touches starting on tiles, dock, or bare wallpaper,
+    // never blocks tap/long-press or native Flickable scrolling, respects lowest 24 px, catches mid-animation slides.
     Item {
         id: openOverlay
         anchors.fill: parent
@@ -181,14 +186,29 @@ Item {
             target: null
             acceptedDevices: PointerDevice.TouchScreen | PointerDevice.Stylus
             grabPermissions: PointerHandler.ApprovesTakeOverByAnything
+            property var samples: []
             property real pressLocalY: 0
             property real pressLocalX: 0
-            property real lastLocalY: 0
-            property real lastTime: 0
-            property real velY: 0
+            property real lastMoveTime: 0
             property bool tracking: false
             property bool ignored: false
             property bool canceled: false
+
+            function recordSample(y) {
+                const now = Date.now()
+                lastMoveTime = now
+                samples.push({ t: now, y: y })
+                while (samples.length > 1 && now - samples[0].t > 140)
+                    samples.shift()
+            }
+            function releaseVelocity() {
+                if (samples.length < 2 || Date.now() - lastMoveTime >= 120)
+                    return 0
+                const first = samples[0]
+                const last = samples[samples.length - 1]
+                const dt = Math.max(1, last.t - first.t)
+                return ((last.y - first.y) / dt) * 1000
+            }
 
             onGrabChanged: (transition, point) => {
                 if (transition === PointerDevice.CancelGrabExclusive
@@ -200,6 +220,7 @@ Item {
                     openEndTimer.stop()
                     tracking = false
                     m.scrollingGrid = false
+                    m.suppressTiles = false
                     if (m.opening) {
                         m.opening = false
                         m.animateDrawerTo(0)
@@ -209,12 +230,13 @@ Item {
             onCanceled: {
                 canceled = true
                 openEndTimer.stop()
+                tracking = false
+                m.scrollingGrid = false
+                m.suppressTiles = false
                 if (m.opening) {
                     m.opening = false
                     m.animateDrawerTo(0)
                 }
-                m.scrollingGrid = false
-                tracking = false
             }
             onActiveChanged: {
                 if (active) {
@@ -222,18 +244,26 @@ Item {
                     canceled = false
                     ignored = false
                     tracking = true
+                    m.suppressTiles = false
+                    samples = []
+                    if (Launcher.menu.contextOpen || Launcher.menu.infoOpen) {
+                        ignored = true
+                        return
+                    }
                     const pressLocal = m.mapFromItem(null, point.scenePressPosition)
                     pressLocalX = pressLocal.x
                     pressLocalY = pressLocal.y
-                    lastLocalY = pressLocal.y
-                    lastTime = Date.now()
-                    velY = 0
                     if (pressLocal.y >= m.height - m.bottomEdgeGuard) {
                         ignored = true
                         return
                     }
+                    if (slideAnim.running || (m.openAmount > 0.001 && m.openAmount < 0.999)) {
+                        slideAnim.stop()
+                        m.opening = true
+                    }
                     m.openStartY = pressLocal.y
-                    m.gridStartY = grid.contentY
+                    m.openStartAmount = m.openAmount
+                    recordSample(pressLocal.y)
                 } else if (tracking) {
                     tracking = false
                     openEndTimer.restart()
@@ -241,15 +271,16 @@ Item {
             }
             onPointChanged: {
                 if (!active || !tracking || ignored) return
+                if (Launcher.menu.contextOpen || Launcher.menu.infoOpen) {
+                    ignored = true
+                    return
+                }
                 const curLocal = m.mapFromItem(null, point.scenePosition)
-                const now = Date.now()
-                const dt = Math.max(1, now - lastTime)
-                velY = ((curLocal.y - lastLocalY) / dt) * 1000
-                lastLocalY = curLocal.y
-                lastTime = now
+                recordSample(curLocal.y)
                 const dy = pressLocalY - curLocal.y
                 if (!m.opening && !m.scrollingGrid) {
                     if (Math.abs(dy) < 12) return
+                    m.suppressTiles = true
                     if (dy < 0) {
                         ignored = true
                         return
@@ -258,20 +289,15 @@ Item {
                                 && pressLocalY >= grid.y && pressLocalY <= grid.y + grid.height
                     if (inGrid && grid.contentHeight > grid.height && grid.contentY + grid.height < grid.contentHeight - 1) {
                         m.scrollingGrid = true
-                        const maxY = Math.max(0, grid.contentHeight - grid.height)
-                        grid.contentY = Math.max(0, Math.min(maxY, m.gridStartY + dy))
                         return
                     }
                     slideAnim.stop()
+                    m.openStartAmount = m.openAmount
                     m.opening = true
                 }
-                if (m.scrollingGrid) {
-                    const maxY = Math.max(0, grid.contentHeight - grid.height)
-                    grid.contentY = Math.max(0, Math.min(maxY, m.gridStartY + dy))
-                    return
-                }
+                if (m.scrollingGrid) return
                 if (m.opening) {
-                    m.openAmount = Math.max(0, Math.min(1, dy / Math.max(1, m.height)))
+                    m.openAmount = Math.max(0, Math.min(1, m.openStartAmount + dy / Math.max(1, m.height)))
                 }
             }
         }

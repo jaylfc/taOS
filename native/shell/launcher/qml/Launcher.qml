@@ -24,6 +24,7 @@ FocusScope {
     // The phone's home screen: the search field and the page stand on glass over the wallpaper. Lists get a solid ground.
     readonly property bool homePage: phone && Launcher.home && Launcher.menuMode
     readonly property bool overWallpaper: homePage && menuOn && !Launcher.actionsMode && !(menuLoader.item && menuLoader.item.allOpen)
+    readonly property real drawerProgress: homePage && menuOn && !Launcher.actionsMode ? (menuLoader.item ? menuLoader.item.openAmount : 0) : 1
     readonly property real inset: homePage ? Style.space(12) : 0
     readonly property real bodyY: homePage ? inset + searchH + Style.space(8) : searchH + 1
     readonly property real tbH: Style.taskbarHeight
@@ -105,7 +106,14 @@ FocusScope {
             NumberAnimation { duration: 230; easing.type: Easing.OutQuint }
         }
 
-        Glass { visible: !root.overWallpaper; anchors.fill: parent; frame: !root.fullScreen; radius: root.fullScreen ? 0 : Math.round((22) * Style.radiusScale); kind: root.fullScreen ? "solid" : Style.dockSurface }
+        Glass {
+            visible: root.homePage && root.menuOn && !Launcher.actionsMode ? root.drawerProgress > 0.001 : !root.overWallpaper
+            opacity: root.homePage && root.menuOn && !Launcher.actionsMode ? root.drawerProgress : 1
+            anchors.fill: parent
+            frame: !root.fullScreen
+            radius: root.fullScreen ? 0 : Math.round((22) * Style.radiusScale)
+            kind: root.fullScreen ? "solid" : Style.dockSurface
+        }
         MouseArea { anchors.fill: parent; Accessible.ignored: true }   // clicks on the panel do not reach the backdrop
 
         // ------------------------------------------------ search field
