@@ -190,7 +190,11 @@ Item {
                     function onModelAboutToBeReset() { view.follow = true }
                     function onAboutToMerge() { view.follow = view.stick }
                 }
-                onContentHeightChanged: holdEnd()
+                onContentHeightChanged: {
+                    if (stick && !moving)
+                        Qt.callLater(() => { if (view.stick && !view.moving) view.toEnd() })
+                    holdEnd()
+                }
                 onOriginYChanged: holdEnd()
                 onHeightChanged: {
                     if (stick) {
@@ -316,51 +320,66 @@ Item {
             Layout.leftMargin: Look.phoneRoom(Window.width) ? 12 : 36 + 32 + 10
             Layout.rightMargin: Look.phoneRoom(Window.width) ? 12 : 36
             spacing: 2
-            property int workElapsedSec: 0
-            function formatElapsed(s) {
+            property double nowEpochMs: Date.now()
+            function formatElapsed(startedMs) {
+                const s = Math.max(0, Math.floor((footerCol.nowEpochMs - (startedMs || 0)) / 1000))
                 if (s < 60) return s + "s"
                 const m = Math.floor(s / 60)
                 const r = s % 60
                 return m + "m " + (r < 10 ? "0" : "") + r + "s"
             }
+            function phasePhrase(phase, detail) {
+                const p = (phase || "").toLowerCase()
+                let base = qsTr("thinking")
+                if (p === "tool" || p === "tool_call") base = qsTr("using a tool")
+                else if (p === "reading") base = qsTr("reading")
+                else if (p === "writing") base = qsTr("writing")
+                else if (p === "searching") base = qsTr("searching")
+                else if (p === "planning") base = qsTr("planning")
+                else if (p !== "" && p !== "thinking") base = phase
+                return detail && detail !== "" ? (base + " (" + detail + ")") : base
+            }
             Timer {
                 id: workTimer
                 interval: 1000
                 repeat: true
-                running: root.engine.agentWorking
+                running: root.engine.workingAgents.length > 0
                 triggeredOnStart: true
-                onTriggered: {
-                    if (root.engine.workStartedMs > 0)
-                        footerCol.workElapsedSec = Math.max(0, Math.floor((Date.now() - root.engine.workStartedMs) / 1000))
-                    else
-                        footerCol.workElapsedSec = 0
-                }
+                onTriggered: footerCol.nowEpochMs = Date.now()
             }
-            RowLayout {
+            Column {
                 id: workRow
                 objectName: "workRow"
-                visible: root.engine.agentWorking
+                visible: root.engine.workingAgents.length > 0
                 width: parent.width
-                spacing: 8
-                Rectangle {
-                    Layout.preferredWidth: 8; Layout.preferredHeight: 8
-                    Layout.alignment: Qt.AlignVCenter
-                    radius: 4
-                    color: Look.accent
-                }
-                TaosText {
-                    id: workLine
-                    objectName: "workLine"
-                    Layout.fillWidth: true
-                    text: root.engine.workPhaseText + " (" + footerCol.formatElapsed(footerCol.workElapsedSec) + ")"
-                    font.pixelSize: Look.line; font.weight: Font.Medium; color: Look.textSecondary
-                    wrapMode: Text.Wrap
-                    Accessible.ignored: false; Accessible.role: Accessible.StaticText; Accessible.name: text
+                spacing: 2
+                Repeater {
+                    model: root.engine.workingAgents
+                    delegate: RowLayout {
+                        required property var modelData
+                        width: workRow.width
+                        spacing: 8
+                        Rectangle {
+                            Layout.preferredWidth: 8; Layout.preferredHeight: 8
+                            Layout.alignment: Qt.AlignVCenter
+                            radius: 4
+                            color: Look.accent
+                        }
+                        TaosText {
+                            objectName: "workLine_" + modelData.slug
+                            Layout.fillWidth: true
+                            text: modelData.name + " is " + footerCol.phasePhrase(modelData.phase, modelData.detail)
+                                  + " \u00b7 " + footerCol.formatElapsed(modelData.startedMs)
+                            font.pixelSize: Look.line; font.weight: Font.Medium; color: Look.textSecondary
+                            wrapMode: Text.Wrap
+                            Accessible.ignored: false; Accessible.role: Accessible.StaticText; Accessible.name: text
+                        }
+                    }
                 }
             }
             RowLayout {
                 id: typingRow
-                visible: root.engine.typingText !== "" && !root.engine.agentWorking
+                visible: root.engine.peopleTypingText !== ""
                 width: parent.width
                 spacing: 8
                 Rectangle {
@@ -373,7 +392,7 @@ Item {
                 TaosText {
                     id: typingLine
                     Layout.fillWidth: true
-                    text: root.engine.typingText
+                    text: root.engine.peopleTypingText
                     font.pixelSize: Look.line; font.weight: Font.Medium; color: Look.textSecondary
                     font.italic: false; wrapMode: Text.Wrap
                     objectName: "typingLine"
@@ -712,8 +731,11 @@ Item {
                 font.pixelSize: Look.line; color: Look.textSecondary
             }
             TaosText {
+                objectName: "channelInfoNotif"
                 Layout.fillWidth: true
-                text: qsTr("Notifications: %1").arg(root.engine.selectedNotificationLevel)
+                readonly property string lvl: root.engine.selectedNotificationLevel
+                readonly property string lvlLabel: lvl === "muted" ? qsTr("Muted") : (lvl === "mentions" ? qsTr("Mentions only") : qsTr("All messages"))
+                text: qsTr("Notifications: %1").arg(lvlLabel)
                 font.pixelSize: Look.line; color: Look.textSecondary
             }
         }

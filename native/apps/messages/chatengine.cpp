@@ -95,6 +95,7 @@ void ChatEngine::setWindowActive(bool on)
     if (on && m_running) {
         fetchUnread();
         markRead();
+        markLatestIncomingSeen();
     }
 }
 
@@ -116,6 +117,10 @@ void ChatEngine::stop()
     m_poll.stop();
     delete m_stream.data();
     m_stream.clear();
+    if (!m_typing.isEmpty()) {
+        m_typing.clear();
+        updateTyping();
+    }
     if (m_live) {
         m_live = false;
         Q_EMIT liveChanged();
@@ -179,10 +184,13 @@ void ChatEngine::fetchUnread()
         for (auto it = o.begin(); it != o.end(); ++it)
             if (it.value().toInt() > 0)
                 u.insert(it.key(), it.value().toInt());
+        const QHash<QString, QString> prevLevels = m_levels;
         m_levels.clear();
         const QJsonObject levels = r.value.toObject().value(u"notification_levels"_s).toObject();
         for (auto it = levels.begin(); it != levels.end(); ++it)
             m_levels.insert(it.key(), it.value().toString());
+        if (m_levels != prevLevels)
+            Q_EMIT notificationLevelChanged();
         m_unreadLoaded = true;
         // a conversation opened before the counts were known: they place its "New" divider
         if (m_awaitUnread) {
@@ -212,12 +220,11 @@ void ChatEngine::fetchAgents()
         m_agents.clear();
         for (const QJsonValue &v : r.value.toArray()) {
             const QJsonObject o = v.toObject();
-            const QString machine = o.value(u"machine"_s).toString(
-                o.value(u"device"_s).toString(o.value(u"host"_s).toString()));
-            m_agents.append({o.value(u"name"_s).toString(), o.value(u"display_name"_s).toString(),
+            const QString name = o.value(u"name"_s).toString();
+            m_agents.append({name, o.value(u"display_name"_s).toString(),
                              o.value(u"status"_s).toString(), o.value(u"emoji"_s).toString(),
                              o.value(u"framework"_s).toString(), o.value(u"model"_s).toString(),
-                             machine});
+                             m_agentMachines.value(name)});
         }
         m_agentsLoaded = true;
         Q_EMIT selectedInfoChanged();
@@ -229,6 +236,7 @@ void ChatEngine::fetchAgents()
         if (m_channelsLoaded)
             applyPendingOpen();
     });
+    fetchAgentDirectory();
     client()->call(u"chat.archived_agents"_s)->then(this, [this](const Taos::Result &r) {
         if (!r.ok())
             return;
@@ -267,8 +275,13 @@ void ChatEngine::openStream()
         const bool live = m_stream && m_stream->state() == Taos::EventStream::Live;
         if (live != m_live) {
             m_live = live;
-            if (!live)
+            if (!live) {
                 markGap();
+                if (!m_typing.isEmpty()) {
+                    m_typing.clear();
+                    updateTyping();
+                }
+            }
             Q_EMIT liveChanged();
         }
     });
@@ -611,9 +624,9 @@ void ChatEngine::openChannel(const QString &id)
     fetchPins(id);
     m_channelPins.clear();
     m_pinsLoading = false;
+    m_pinsError.clear();
     Q_EMIT channelPinsChanged();
     Q_EMIT notificationLevelChanged();
-    setWorkState(false, QString());
     rebuildChannels();
 }
 
@@ -1090,8 +1103,10 @@ void ChatEngine::sendLocal(const QString &localId, const QString &text, const QJ
                 noteArrival(sys.value(u"id"_s).toString());
                 return;
             }
-            const Msg stored = MessageModel::fromJson(o.value(u"message"_s).toObject(), m_userId);
+            Msg stored = MessageModel::fromJson(o.value(u"message"_s).toObject(), m_userId);
+            stored.receipt = u"sent"_s;
             m_messageModel.replaceLocal(localId, stored);
+            m_messageModel.setReceipt(stored.id, u"sent"_s);
             noteArrival(stored.id);
             // the conversation list's preview
             fetchChannels();
@@ -1151,6 +1166,8 @@ void ChatEngine::onFrame(const QJsonObject &f)
         const int row = m_messageModel.add(m);
         noteArrival(m.id);
         if (row >= 0) {
+            if (m.own && !m.id.isEmpty())
+                m_messageModel.setReceipt(m.id, u"sent"_s);
             Q_EMIT messageAppended(m.own);
             if (!m.own) {
                 Q_EMIT incomingMessage(agentDisplayName(m.authorId), m.content.left(300));
@@ -1158,8 +1175,12 @@ void ChatEngine::onFrame(const QJsonObject &f)
                     markRead();
                     markLatestIncomingSeen();
                 }
-                if (m.authorType == u"agent"_s && (m.authorId == selectedAgent() || !selectedIsAgent()))
-                    setWorkState(false, QString());
+                if (m.authorType == u"agent"_s) {
+                    if (m_typing.remove(u"a:"_s + m.authorId) > 0)
+                        updateTyping();
+                    if (m_working.remove(m.authorId))
+                        rebuildChannels();
+                }
             }
         }
         // the waited-on agent's reply is activity (index.tsx:1257)
@@ -1190,36 +1211,38 @@ void ChatEngine::onFrame(const QJsonObject &f)
         return;
     }
     if (type == u"typing"_s) {
+        const qint64 now = nowMs();
         if (f.value(u"kind"_s).toString() == u"human"_s) {
             const QString slug = f.value(u"slug"_s).toString();
             if (!slug.isEmpty() && slug != m_userId && slug != u"user"_s)
-                m_typing.insert(u"h:"_s + slug, {QString(), QString(), nowMs() + 3500, false});
+                m_typing.insert(u"h:"_s + slug, {QString(), QString(), now, now + 3500, false});
         } else if (f.value(u"user_type"_s).toString() == u"agent"_s) {
             const QString slug = f.value(u"user_id"_s).toString();
-            m_typing.insert(u"a:"_s + slug, {QString(), QString(), nowMs() + 5000, true});
+            const qint64 started = m_typing.contains(u"a:"_s + slug) ? m_typing.value(u"a:"_s + slug).startedMs : now;
+            m_typing.insert(u"a:"_s + slug, {QString(), QString(), started, now + 5000, true});
         }
         updateTyping();
         return;
     }
     if (type == u"thinking"_s) {
         const QString slug = f.value(u"slug"_s).toString();
+        const qint64 now = nowMs();
         if (slug == m_watchAgent) {
-            m_watchActivity = nowMs();
+            m_watchActivity = now;
             updateStall();
         }
         if (f.value(u"state"_s).toString() == u"start"_s) {
             const QString phase = f.value(u"phase"_s).toString();
-            m_typing.insert(u"a:"_s + slug, {phase, f.value(u"detail"_s).toString(), 0, true});
-            if (slug == selectedAgent() || !selectedIsAgent())
-                setWorkState(true, phase);
+            const QString key = u"a:"_s + slug;
+            const qint64 started = m_typing.contains(key) && m_typing.value(key).startedMs > 0
+                ? m_typing.value(key).startedMs : now;
+            m_typing.insert(key, {phase, f.value(u"detail"_s).toString(), started, 0, true});
             if (!m_working.contains(slug)) {
                 m_working.insert(slug);
                 rebuildChannels();
             }
         } else {
             m_typing.remove(u"a:"_s + slug);
-            if (slug == selectedAgent() || m_typing.isEmpty())
-                setWorkState(false, QString());
             if (m_working.remove(slug))
                 rebuildChannels();
         }
@@ -1281,23 +1304,40 @@ void ChatEngine::tickTimers()
 void ChatEngine::updateTyping()
 {
     QStringList humans, agents;
+    QVariantList workingList;
     for (auto it = m_typing.begin(); it != m_typing.end(); ++it) {
         const QString slug = it.key().mid(2);
-        if (it->agent)
-            agents << u"%1 is %2…"_s.arg(agentDisplayName(slug), it->phase.isEmpty() && it->detail.isEmpty() ? u"typing"_s : phaseText(it->phase, it->detail));
-        else
+        if (it->agent) {
+            const QString display = agentDisplayName(slug);
+            const QString phase = it->phase.isEmpty() && it->detail.isEmpty() ? u"typing"_s : phaseText(it->phase, it->detail);
+            agents << u"%1 is %2\u2026"_s.arg(display, phase);
+            workingList << QVariantMap{
+                {u"slug"_s, slug},
+                {u"name"_s, display},
+                {u"phase"_s, it->phase.isEmpty() ? u"thinking"_s : it->phase},
+                {u"detail"_s, it->detail},
+                {u"startedMs"_s, it->startedMs > 0 ? it->startedMs : nowMs()},
+            };
+        } else {
             humans << slug;
+        }
     }
     humans.sort();
     agents.sort();
-    QString text;
-    if (humans.size() == 1) text = humans[0] + u" is typing…"_s;
-    else if (humans.size() == 2) text = humans[0] + u" and "_s + humans[1] + u" are typing…"_s;
-    else if (humans.size() > 2) text = u"%1 and %2 others are typing…"_s.arg(humans[0]).arg(humans.size() - 1);
+    std::sort(workingList.begin(), workingList.end(), [](const QVariant &a, const QVariant &b) {
+        return a.toMap().value(u"name"_s).toString() < b.toMap().value(u"name"_s).toString();
+    });
+    QString people;
+    if (humans.size() == 1) people = humans[0] + u" is typing\u2026"_s;
+    else if (humans.size() == 2) people = humans[0] + u" and "_s + humans[1] + u" are typing\u2026"_s;
+    else if (humans.size() > 2) people = u"%1 and %2 others are typing\u2026"_s.arg(humans[0]).arg(humans.size() - 1);
+    QString text = people;
     for (const QString &a : std::as_const(agents))
         text += (text.isEmpty() ? QString() : u"\n"_s) + a;
-    if (text != m_typingText) {
+    if (text != m_typingText || people != m_peopleTypingText || workingList != m_workingAgents) {
         m_typingText = text;
+        m_peopleTypingText = people;
+        m_workingAgents = workingList;
         Q_EMIT typingChanged();
     }
 }

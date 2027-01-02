@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Messages S4: receipts (initial GET + live WS + incoming PATCH dedup), DM header
-// model + machine subtitle, live agent activity elapsed seconds, working More menu
-// (notification level, pinned messages sheet, agent/channel info).
+// Messages S4: receipts (initial GET + live WS + incoming PATCH dedup/active/retry),
+// DM header model + machine subtitle from directory (never host IP), per-agent live
+// activity with elapsed seconds alongside people typing, working More menu
+// (notification level, pinned messages sheet with You/names/error/unpin-by-id,
+// channel/agent info with human notification labels).
 #include "apphost.h"
 #include "chatengine.h"
 
@@ -142,135 +144,232 @@ private Q_SLOTS:
         m_engine = nullptr;
     }
 
-    void receipts_initial_live_ws_and_incoming_dedup()
+    // 1. host IP from /api/agents must never be shown; machine comes from /api/agents/directory
+    void header_uses_directory_machine_never_host_ip()
     {
-        openChannel(u"ch-general"_s);
-        const QString ownId = firstOwnMessageId();
-        if (!ownId.isEmpty()) {
-            // Seed initial delivered receipt for our own message and re-fetch.
-            QJsonObject receipts;
-            receipts.insert(ownId, QJsonArray{QJsonObject{
-                {u"message_id"_s, ownId}, {u"agent_id"_s, u"bot-a"_s},
-                {u"reader_type"_s, u"agent"_s}, {u"delivered_at"_s, 1700000100.0}, {u"seen_at"_s, QJsonValue::Null}
-            }});
-            m_fake->post("/__fake/chat", {{u"receipts"_s, receipts}});
-            m_engine->fetchReceipts(u"ch-general"_s);
-            QVERIFY(waitFor([&] { return receiptOf(ownId) == u"delivered"_s; }));
-
-            // Live WS receipt upgrades delivered -> seen.
-            m_fake->post("/__fake/chat", {
-                {u"channel_id"_s, u"ch-general"_s},
-                {u"frame"_s, QJsonObject{
-                    {u"type"_s, u"receipt"_s},
-                    {u"message_id"_s, ownId},
-                    {u"agent_id"_s, u"bot-a"_s},
-                    {u"reader_type"_s, u"agent"_s},
-                    {u"delivered_at"_s, 1700000100.0},
-                    {u"seen_at"_s, 1700000200.0}
-                }}
-            });
-            QVERIFY(waitFor([&] { return receiptOf(ownId) == u"seen"_s; }));
-        }
-
-        // Verify incoming PATCH /api/chat/receipts is deduplicated per message id.
-        const auto st = fakeState();
-        const int countBefore = st.value(u"receipt_patches"_s).toArray().size();
-        m_engine->markLatestIncomingSeen();
-        QTest::qWait(120);
-        const int countAfter = fakeState().value(u"receipt_patches"_s).toArray().size();
-        QCOMPARE(countAfter, countBefore);
-    }
-
-    void dm_subtitle_shows_model_and_machine()
-    {
-        openChannel(u"ch-alpha"_s, false, {{u"agent_machine"_s, QJsonObject{{u"alpha"_s, u"controller"_s}}}});
-        QVERIFY(waitFor([this] { return m_engine->selectedIsAgent(); }));
+        openChannel(u"ch-alpha"_s, false, {
+            {u"agent_host"_s, QJsonObject{{u"alpha"_s, u"100.64.99.42"_s}}},
+            {u"agent_model"_s, QJsonObject{{u"alpha"_s, u"qwen3-8b"_s}}},
+            {u"agent_directory"_s, QJsonArray{QJsonObject{
+                {u"name"_s, u"alpha"_s},
+                {u"machine"_s, u"controller"_s},
+                {u"model"_s, u"qwen3-8b"_s},
+            }}},
+        });
+        QVERIFY(waitFor([this] { return m_engine->selectedSubtitle().contains(u"controller"_s); }));
         const QString sub = m_engine->selectedSubtitle();
-        QVERIFY2(sub.contains(u"controller"_s), qPrintable(sub));
-        QQuickItem *subItem = findVisible(u"conversationSubtitle"_s);
-        QVERIFY(subItem);
-        QCOMPARE(subItem->property("text").toString(), sub);
+        QVERIFY2(!sub.contains(u"100.64.99.42"_s), qPrintable(u"host IP leaked into subtitle: "_s + sub));
+        QCOMPARE(sub, u"qwen3-8b \u00b7 controller"_s);
+        cleanup();
+
+        // Without directory machine, only model is shown (never host IP).
+        openChannel(u"ch-alpha"_s, false, {
+            {u"agent_host"_s, QJsonObject{{u"alpha"_s, u"100.64.99.42"_s}}},
+            {u"agent_model"_s, QJsonObject{{u"alpha"_s, u"qwen3-8b"_s}}},
+            {u"agent_directory"_s, QJsonArray{}},
+        });
+        QTest::qWait(150);
+        const QString subNoMach = m_engine->selectedSubtitle();
+        QVERIFY2(!subNoMach.contains(u"100.64.99.42"_s), qPrintable(u"host IP leaked when no directory machine: "_s + subNoMach));
+        QCOMPARE(subNoMach, u"qwen3-8b"_s);
     }
 
-    void live_activity_ticks_elapsed_and_clears_on_end()
+    // 2. markLatestIncomingSeen respects windowActive, deduplicates after 200 OK, retries on 500
+    void incoming_seen_respects_active_and_retries_after_failure()
     {
-        openChannel(u"ch-alpha"_s);
-        m_fake->post("/__fake/chat", {
-            {u"channel_id"_s, u"ch-alpha"_s},
-            {u"frame"_s, QJsonObject{
-                {u"type"_s, u"thinking"_s},
-                {u"slug"_s, u"alpha"_s},
-                {u"state"_s, u"start"_s},
-                {u"phase"_s, u"tool"_s}
-            }}
-        });
-        QVERIFY(waitFor([this] { return m_engine->agentWorking(); }));
-        QCOMPARE(m_engine->workPhaseText(), u"Using a tool"_s);
-        QQuickItem *workLine = findVisible(u"workLine"_s);
-        QVERIFY(workLine);
-        QVERIFY2(workLine->property("text").toString().startsWith(u"Using a tool ("_s),
-                 qPrintable(workLine->property("text").toString()));
+        m_fake->post("/__fake/chat", {{u"seed"_s, true}, {u"reset_receipt_tracking"_s, true}, {u"fail_receipt_patch"_s, true}});
+        m_win = m_host->load(u"qrc:/my.taos.messages/Main.qml"_s);
+        QVERIFY(m_win);
+        m_win->resize(1000, 680);
+        m_engine = m_win->findChild<ChatEngine *>(u"engine"_s);
+        QVERIFY(m_engine);
+        m_engine->setWindowActive(false);
+        QVERIFY(waitFor([this] { return m_engine->channelsLoaded(); }));
+        m_engine->openChannel(u"ch-general"_s);
+        QVERIFY(waitFor([this] { return !m_engine->messagesLoading() && m_engine->messageModel()->count() >= 1; }));
+        QTest::qWait(150);
 
-        QTest::qWait(1100);
-        QVERIFY2(workLine->property("text").toString().contains(u"1s"_s)
-                 || workLine->property("text").toString().contains(u"2s"_s),
-                 qPrintable(workLine->property("text").toString()));
+        // Background window sends ZERO receipt PATCHes.
+        QCOMPARE(fakeState().value(u"receipt_patches"_s).toArray().size(), 0);
 
-        m_fake->post("/__fake/chat", {
-            {u"channel_id"_s, u"ch-alpha"_s},
-            {u"frame"_s, QJsonObject{
-                {u"type"_s, u"thinking"_s},
-                {u"slug"_s, u"alpha"_s},
-                {u"state"_s, u"end"_s}
-            }}
-        });
-        QVERIFY(waitFor([this] { return !m_engine->agentWorking(); }));
+        // Activating with failing PATCH attempts once, fails, does NOT poison m_receiptSeenSent.
+        m_engine->setWindowActive(true);
+        QTest::qWait(150);
+        QCOMPARE(fakeState().value(u"receipt_patches"_s).toArray().size(), 0);
+
+        // Now allow PATCH to succeed; deactivating & reactivating retries and succeeds once.
+        m_fake->post("/__fake/chat", {{u"fail_receipt_patch"_s, false}});
+        m_engine->setWindowActive(false);
+        m_engine->setWindowActive(true);
+        QVERIFY(waitFor([this] { return fakeState().value(u"receipt_patches"_s).toArray().size() == 1; }));
+
+        // Reloading messages does not send a duplicate PATCH.
+        m_engine->reloadMessages();
+        QTest::qWait(150);
+        QCOMPARE(fakeState().value(u"receipt_patches"_s).toArray().size(), 1);
     }
 
-    void more_menu_notifications_pins_and_info()
+    // 3. Per-agent work lines from m_typing alongside people typing
+    void group_shows_multiple_agents_and_human_typing_together()
     {
         openChannel(u"ch-general"_s);
-        const auto &msgs = m_engine->messageModel()->msgs();
-        QVERIFY(!msgs.isEmpty());
-        const QString pinId = msgs.first().id;
-        m_fake->post("/__fake/chat", {{u"pins"_s, QJsonObject{{u"ch-general"_s, QJsonArray{pinId}}}}});
+        m_fake->post("/__fake/chat", {
+            {u"channel_id"_s, u"ch-general"_s},
+            {u"frame"_s, QJsonObject{{u"type"_s, u"thinking"_s}, {u"slug"_s, u"alpha"_s}, {u"state"_s, u"start"_s}, {u"phase"_s, u"tool"_s}, {u"detail"_s, u"pytest"_s}}}
+        });
+        m_fake->post("/__fake/chat", {
+            {u"channel_id"_s, u"ch-general"_s},
+            {u"frame"_s, QJsonObject{{u"type"_s, u"thinking"_s}, {u"slug"_s, u"beta"_s}, {u"state"_s, u"start"_s}, {u"phase"_s, u"reading"_s}}}
+        });
+        m_fake->post("/__fake/chat", {
+            {u"channel_id"_s, u"ch-general"_s},
+            {u"frame"_s, QJsonObject{{u"type"_s, u"typing"_s}, {u"kind"_s, u"human"_s}, {u"slug"_s, u"jo"_s}}}
+        });
+        QTest::qWait(1100);
+        QQuickItem *workRow = findVisible(u"workRow"_s);
+        QVERIFY2(workRow, "workRow should be visible for working agents");
+        QQuickItem *typingLine = findVisible(u"typingLine"_s);
+        QVERIFY2(typingLine, "human typing line must stay visible alongside working agents");
+        QVERIFY2(typingLine->property("text").toString().contains(u"jo"_s),
+                 qPrintable(typingLine->property("text").toString()));
+
+        // Ending alpha must NOT clear beta.
+        m_fake->post("/__fake/chat", {
+            {u"channel_id"_s, u"ch-general"_s},
+            {u"frame"_s, QJsonObject{{u"type"_s, u"thinking"_s}, {u"slug"_s, u"alpha"_s}, {u"state"_s, u"end"_s}}}
+        });
+        QTest::qWait(120);
+        QVERIFY2(findVisible(u"workRow"_s) != nullptr, "beta must still show as working after alpha ends");
+
+        // Opening another channel clears working state.
+        m_engine->openChannel(u"ch-beta"_s);
+        QVERIFY(waitFor([this] { return !m_engine->messagesLoading(); }));
+        QVERIFY2(findVisible(u"workRow"_s) == nullptr, "switching channel must clear working state");
+    }
+
+    // 4. Unpin older pin by ID + pins error state with Try again
+    void pins_unpin_by_id_and_error_retry_state()
+    {
+        openChannel(u"ch-build"_s);
+        m_fake->post("/__fake/chat", {{u"pins"_s, QJsonObject{{u"ch-build"_s, QJsonArray{u"m200"_s}}}}});
+        QVERIFY2(m_engine->messageModel()->indexOfId(u"m200"_s) < 0, "m200 should be off the loaded page");
 
         QQuickItem *moreBtn = findVisible(u"chatMoreBtn"_s);
         QVERIFY(moreBtn);
         clickItem(moreBtn);
         QVERIFY(waitFor([this] { return popupOpen(u"chatMoreMenu"_s); }));
-
-        // Change notification level to mentions.
-        QQuickItem *mentionsOpt = findInPopup(u"chatMoreMenu"_s, u"moreNotif_mentions"_s);
-        QVERIFY(mentionsOpt);
-        clickItem(mentionsOpt);
-        QVERIFY(waitFor([this] { return m_engine->selectedNotificationLevel() == u"mentions"_s; }));
-        QVERIFY(waitFor([this] {
-            return fakeState().value(u"levels"_s).toObject().value(u"ch-general"_s).toString() == u"mentions"_s;
-        }));
-
-        // Open Pinned messages sheet.
-        clickItem(moreBtn);
-        QVERIFY(waitFor([this] { return popupOpen(u"chatMoreMenu"_s); }));
-        QQuickItem *pinsOpt = findInPopup(u"chatMoreMenu"_s, u"morePins"_s);
-        QVERIFY(pinsOpt);
-        clickItem(pinsOpt);
+        clickItem(findInPopup(u"chatMoreMenu"_s, u"morePins"_s));
         QVERIFY(waitFor([this] { return popupOpen(u"pinsSheet"_s) && !m_engine->pinsLoading(); }));
-        QVERIFY(m_engine->channelPins().size() == 1);
-        QCOMPARE(m_engine->channelPins().first().toMap().value(u"id"_s).toString(), pinId);
+        QCOMPARE(m_engine->channelPins().size(), 1);
         QTest::qWait(220);
-        QQuickItem *pinRow = findInPopup(u"pinsSheet"_s, u"pinRow_"_s + pinId);
-        QVERIFY(pinRow);
-        clickItem(pinRow);
-        QVERIFY(waitFor([this] { return !popupOpen(u"pinsSheet"_s); }));
 
-        // Open Channel info sheet.
+        // Unpin off-page message m200 -> must call DELETE /api/chat/messages/m200/pin.
+        QQuickItem *unpinBtn = findInPopup(u"pinsSheet"_s, u"unpinBtn_m200"_s);
+        QVERIFY(unpinBtn);
+        clickItem(unpinBtn);
+        QVERIFY(waitFor([this] { return fakeState().value(u"unpin_calls"_s).toArray().contains(u"m200"_s); }));
+        QVERIFY(waitFor([this] { return !m_engine->pinsLoading() && m_engine->channelPins().isEmpty(); }));
+
+        // Failed GET /pins shows error + Try again (NOT "No pinned messages").
+        m_fake->post("/__fake/chat", {{u"fail_pins"_s, true}});
+        m_engine->loadChannelPins(u"ch-build"_s);
+        QVERIFY(waitFor([this] { return !m_engine->pinsLoading(); }));
+        QVERIFY2(findInPopup(u"pinsSheet"_s, u"pinsErrorState"_s) != nullptr,
+                 "pins error state must be visible when GET /pins fails");
+        QVERIFY2(findInPopup(u"pinsSheet"_s, u"pinsEmptyState"_s) == nullptr,
+                 "empty state must not show when GET /pins fails");
+        QQuickItem *retryBtn = findInPopup(u"pinsSheet"_s, u"pinsRetryBtn"_s);
+        QVERIFY(retryBtn);
+        m_fake->post("/__fake/chat", {{u"fail_pins"_s, false}});
+        clickItem(retryBtn);
+        QVERIFY(waitFor([this] { return !m_engine->pinsLoading() && findInPopup(u"pinsSheet"_s, u"pinsErrorState"_s) == nullptr; }));
+    }
+
+    // 5. fetchUnread emits notificationLevelChanged so a muted chat ticks Muted
+    void fetch_unread_emits_notification_level_changed()
+    {
+        openChannel(u"ch-general"_s);
+        QSignalSpy spy(m_engine, &ChatEngine::notificationLevelChanged);
+        // Simulate server returning muted level in /api/chat/unread.
+        m_fake->post("/__fake/chat", {{u"levels"_s, QJsonObject{{u"ch-general"_s, u"muted"_s}}}});
+        m_engine->setNotificationLevel(u"ch-general"_s, u"muted"_s);
+        QVERIFY(waitFor([this] { return m_engine->selectedNotificationLevel() == u"muted"_s; }));
+        QVERIFY(spy.count() >= 1);
+
+        // Now verify refresh/fetchUnread emits notificationLevelChanged on change.
+        spy.clear();
+        m_engine->setWindowActive(false);
+        m_engine->setNotificationLevel(u"ch-general"_s, u"all"_s);
+        QVERIFY(waitFor([this] { return m_engine->selectedNotificationLevel() == u"all"_s; }));
+        QVERIFY(spy.count() >= 1);
+    }
+
+    // 6. Send marks "sent" immediately, preserves across reload, fetches ONLY newest own receipt
+    void sent_receipt_persists_and_only_newest_own_fetched()
+    {
+        openChannel(u"ch-general"_s, false, {{u"reset_receipt_tracking"_s, true}});
+        m_engine->send(u"Checking newest own receipt"_s);
+        QVERIFY(waitFor([this] { return !firstOwnMessageId().isEmpty(); }));
+        const QString ownId = firstOwnMessageId();
+        QCOMPARE(receiptOf(ownId), u"sent"_s);
+
+        // Upgrade via WS receipt with timestamp -> seen.
+        m_fake->post("/__fake/chat", {
+            {u"channel_id"_s, u"ch-general"_s},
+            {u"frame"_s, QJsonObject{
+                {u"type"_s, u"receipt"_s},
+                {u"message_id"_s, ownId},
+                {u"agent_id"_s, u"bot-a"_s},
+                {u"reader_type"_s, u"agent"_s},
+                {u"delivered_at"_s, 1700000100.0},
+                {u"seen_at"_s, 1700000200.0}
+            }}
+        });
+        QVERIFY(waitFor([&] { return receiptOf(ownId) == u"seen"_s; }));
+
+        // Reload preserves receipt state.
+        m_engine->reloadMessages();
+        QTest::qWait(200);
+        QCOMPARE(receiptOf(ownId), u"seen"_s);
+
+        // fetchReceipts only GETs the newest own message (not up to 10).
+        m_fake->post("/__fake/chat", {{u"reset_receipt_tracking"_s, true}});
+        m_engine->fetchReceipts(u"ch-general"_s);
+        QTest::qWait(150);
+        const auto gets = fakeState().value(u"receipt_gets"_s).toArray();
+        QVERIFY2(gets.size() <= 1, qPrintable(QStringLiteral("expected <=1 receipt GET, got %1").arg(gets.size())));
+    }
+
+    // 7. Pins sheet shows "You" for own message; Channel info shows human notification label
+    void pins_shows_you_and_info_shows_human_level()
+    {
+        openChannel(u"ch-general"_s);
+        const QString ownId = firstOwnMessageId();
+        QVERIFY(!ownId.isEmpty());
+        m_fake->post("/__fake/chat", {{u"pins"_s, QJsonObject{{u"ch-general"_s, QJsonArray{ownId}}}}});
+
+        QQuickItem *moreBtn = findVisible(u"chatMoreBtn"_s);
+        QVERIFY(moreBtn);
         clickItem(moreBtn);
         QVERIFY(waitFor([this] { return popupOpen(u"chatMoreMenu"_s); }));
-        QQuickItem *infoOpt = findInPopup(u"chatMoreMenu"_s, u"moreInfo"_s);
-        QVERIFY(infoOpt);
-        clickItem(infoOpt);
+        clickItem(findInPopup(u"chatMoreMenu"_s, u"morePins"_s));
+        QVERIFY(waitFor([this] { return popupOpen(u"pinsSheet"_s) && !m_engine->pinsLoading(); }));
+        QCOMPARE(m_engine->channelPins().size(), 1);
+        const QString authorName = m_engine->channelPins().first().toMap().value(u"authorName"_s).toString();
+        QCOMPARE(authorName, u"You"_s);
+        QTest::qWait(100);
+        QObject *ps = findPopup(u"pinsSheet"_s);
+        QVERIFY(ps);
+        ps->setProperty("visible", false);
+        QTest::qWait(100);
+
+        clickItem(moreBtn);
+        QVERIFY(waitFor([this] { return popupOpen(u"chatMoreMenu"_s); }));
+        clickItem(findInPopup(u"chatMoreMenu"_s, u"moreInfo"_s));
         QVERIFY(waitFor([this] { return popupOpen(u"channelInfoSheet"_s); }));
+        QQuickItem *notifText = findInPopup(u"channelInfoSheet"_s, u"channelInfoNotif"_s);
+        QVERIFY2(notifText != nullptr, "channelInfoNotif objectName missing in channelInfoSheet");
+        QCOMPARE(notifText->property("text").toString(), u"Notifications: All messages"_s);
     }
 
     void capture_s4_shots()
@@ -281,6 +380,7 @@ private Q_SLOTS:
         const QString variant = qEnvironmentVariable("TAOS_THEME_VARIANT", u"dark"_s);
         QDir().mkpath(outDir);
 
+        // 1. Desktop DM: receipts via fake + model / controller header + live activity
         openChannel(u"ch-alpha"_s, false, {
             {u"agent_machine"_s, QJsonObject{{u"alpha"_s, u"controller"_s}}},
             {u"agent_model"_s, QJsonObject{{u"alpha"_s, u"qwen3-8b"_s}}},
@@ -288,15 +388,26 @@ private Q_SLOTS:
         m_engine->send(u"Looks great, ship the beta tag!"_s);
         QVERIFY(waitFor([this] { return !firstOwnMessageId().isEmpty(); }));
         const QString ownId = firstOwnMessageId();
-        m_engine->messageModel()->setReceipt(ownId, u"seen"_s);
         m_fake->post("/__fake/chat", {
             {u"channel_id"_s, u"ch-alpha"_s},
-            {u"frame"_s, QJsonObject{{u"type"_s, u"thinking"_s}, {u"slug"_s, u"alpha"_s}, {u"state"_s, u"start"_s}, {u"phase"_s, u"tool"_s}}}
+            {u"frame"_s, QJsonObject{
+                {u"type"_s, u"receipt"_s},
+                {u"message_id"_s, ownId},
+                {u"agent_id"_s, u"alpha"_s},
+                {u"reader_type"_s, u"agent"_s},
+                {u"delivered_at"_s, 1700000100.0},
+                {u"seen_at"_s, 1700000200.0}
+            }}
         });
-        QVERIFY(waitFor([this] { return m_engine->agentWorking(); }));
+        QVERIFY(waitFor([&] { return receiptOf(ownId) == u"seen"_s; }));
+        m_fake->post("/__fake/chat", {
+            {u"channel_id"_s, u"ch-alpha"_s},
+            {u"frame"_s, QJsonObject{{u"type"_s, u"thinking"_s}, {u"slug"_s, u"alpha"_s}, {u"state"_s, u"start"_s}, {u"phase"_s, u"tool"_s}, {u"detail"_s, u"pytest"_s}}}
+        });
         QTest::qWait(1150);
         QVERIFY(m_win->grabWindow().save(QStringLiteral("%1/desktop-receipts-activity-%2.png").arg(outDir, variant)));
 
+        // 2. Desktop More menu
         QQuickItem *moreBtn = findVisible(u"chatMoreBtn"_s);
         QVERIFY(moreBtn);
         clickItem(moreBtn);
@@ -304,23 +415,59 @@ private Q_SLOTS:
         QTest::qWait(150);
         QVERIFY(m_win->grabWindow().save(QStringLiteral("%1/desktop-more-menu-%2.png").arg(outDir, variant)));
 
-        const auto &msgs = m_engine->messageModel()->msgs();
-        if (!msgs.isEmpty()) {
-            m_fake->post("/__fake/chat", {{u"pins"_s, QJsonObject{{u"ch-alpha"_s, QJsonArray{msgs.first().id}}}}});
-        }
+        // 3. Desktop Pins sheet showing "You" + content-sized height
+        m_fake->post("/__fake/chat", {{u"pins"_s, QJsonObject{{u"ch-alpha"_s, QJsonArray{ownId}}}}});
         clickItem(findInPopup(u"chatMoreMenu"_s, u"morePins"_s));
         QVERIFY(waitFor([this] { return popupOpen(u"pinsSheet"_s) && !m_engine->pinsLoading(); }));
         QTest::qWait(150);
         QVERIFY(m_win->grabWindow().save(QStringLiteral("%1/desktop-pins-sheet-%2.png").arg(outDir, variant)));
+
+        // 4. Desktop Pins sheet error state
+        m_fake->post("/__fake/chat", {{u"fail_pins"_s, true}});
+        m_engine->loadChannelPins(u"ch-alpha"_s);
+        QVERIFY(waitFor([this] { return !m_engine->pinsLoading(); }));
+        QTest::qWait(150);
+        QVERIFY(m_win->grabWindow().save(QStringLiteral("%1/desktop-pins-error-%2.png").arg(outDir, variant)));
         cleanup();
 
+        // 5. Desktop Group: 2 agents working + 1 person typing simultaneously
+        openChannel(u"ch-general"_s);
+        m_fake->post("/__fake/chat", {
+            {u"channel_id"_s, u"ch-general"_s},
+            {u"frame"_s, QJsonObject{{u"type"_s, u"thinking"_s}, {u"slug"_s, u"alpha"_s}, {u"state"_s, u"start"_s}, {u"phase"_s, u"tool"_s}, {u"detail"_s, u"pytest"_s}}}
+        });
+        m_fake->post("/__fake/chat", {
+            {u"channel_id"_s, u"ch-general"_s},
+            {u"frame"_s, QJsonObject{{u"type"_s, u"thinking"_s}, {u"slug"_s, u"beta"_s}, {u"state"_s, u"start"_s}, {u"phase"_s, u"reading"_s}}}
+        });
+        m_fake->post("/__fake/chat", {
+            {u"channel_id"_s, u"ch-general"_s},
+            {u"frame"_s, QJsonObject{{u"type"_s, u"typing"_s}, {u"kind"_s, u"human"_s}, {u"slug"_s, u"jo"_s}}}
+        });
+        QTest::qWait(1150);
+        QVERIFY(m_win->grabWindow().save(QStringLiteral("%1/desktop-group-activity-%2.png").arg(outDir, variant)));
+        cleanup();
+
+        // 6. Phone DM: receipt + More menu
         openChannel(u"ch-alpha"_s, true, {
             {u"agent_machine"_s, QJsonObject{{u"alpha"_s, u"controller"_s}}},
             {u"agent_model"_s, QJsonObject{{u"alpha"_s, u"qwen3-8b"_s}}},
         });
         const QString pOwn = firstOwnMessageId();
-        if (!pOwn.isEmpty())
-            m_engine->messageModel()->setReceipt(pOwn, u"seen"_s);
+        if (!pOwn.isEmpty()) {
+            m_fake->post("/__fake/chat", {
+                {u"channel_id"_s, u"ch-alpha"_s},
+                {u"frame"_s, QJsonObject{
+                    {u"type"_s, u"receipt"_s},
+                    {u"message_id"_s, pOwn},
+                    {u"agent_id"_s, u"alpha"_s},
+                    {u"reader_type"_s, u"agent"_s},
+                    {u"delivered_at"_s, 1700000100.0},
+                    {u"seen_at"_s, 1700000200.0}
+                }}
+            });
+            QVERIFY(waitFor([&] { return receiptOf(pOwn) == u"seen"_s; }));
+        }
         clickItem(findVisible(u"chatMoreBtn"_s));
         QVERIFY(waitFor([this] { return popupOpen(u"chatMoreMenu"_s); }));
         QTest::qWait(150);

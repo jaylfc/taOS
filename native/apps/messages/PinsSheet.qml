@@ -5,12 +5,21 @@ import QtQuick.Layouts
 import Taos.Apps 1.0
 
 // Pinned messages sheet: lists pins loaded from GET /api/chat/channels/{id}/pins.
-// Clicking a row jumps to that message; Unpin calls togglePin and refreshes the list.
+// Shows error + Try again on failure, sizes height to content up to max, and unpins
+// directly by message ID via DELETE /api/chat/messages/{id}/pin.
 C.Popup {
     id: sheet
     objectName: "pinsSheet"
     property var engine: null
     readonly property bool phone: Look.phoneRoom(parent ? parent.width : 0) || Look.isCompact(parent ? parent.width : 0)
+    readonly property real maxSheetHeight: Math.min(460, Math.max(220, (parent ? parent.height : 600) * 0.65))
+    readonly property real bodyHeight: {
+        if (!sheet.engine) return 140
+        if (sheet.engine.pinsLoading) return 40
+        if (sheet.engine.pinsError !== "") return errCol.implicitHeight + 12
+        if (sheet.engine.channelPins.length === 0) return emptyState.implicitHeight + 12
+        return Math.max(64, Math.min(pinList.contentHeight + 4, maxSheetHeight - 84))
+    }
     signal jumpRequested(string messageId)
 
     modal: true
@@ -18,7 +27,7 @@ C.Popup {
     closePolicy: C.Popup.CloseOnEscape | C.Popup.CloseOnPressOutside
     parent: C.Overlay.overlay
     width: phone ? (parent ? parent.width : 393) : Math.min(440, (parent ? parent.width : 600) - 32)
-    height: Math.min(460, Math.max(220, (parent ? parent.height : 600) * 0.65))
+    height: Math.min(maxSheetHeight, Math.max(160, headerRow.implicitHeight + 12 + bodyHeight + padding * 2))
     x: parent ? Math.round((parent.width - width) / 2) : 0
     y: parent ? (phone ? parent.height - height : Math.round((parent.height - height) / 2)) : 0
     padding: 16
@@ -36,6 +45,7 @@ C.Popup {
         spacing: 12
 
         RowLayout {
+            id: headerRow
             Layout.fillWidth: true
             TaosText {
                 Layout.fillWidth: true
@@ -63,11 +73,34 @@ C.Popup {
             font.pixelSize: Look.line
         }
 
-        EmptyState {
-            objectName: "pinsEmptyState"
-            visible: sheet.engine && !sheet.engine.pinsLoading && sheet.engine.channelPins.length === 0
+        ColumnLayout {
+            id: errCol
+            objectName: "pinsErrorState"
+            visible: sheet.engine && !sheet.engine.pinsLoading && sheet.engine.pinsError !== ""
             Layout.fillWidth: true
-            Layout.fillHeight: true
+            spacing: 10
+            TaosText {
+                Layout.fillWidth: true
+                text: sheet.engine ? sheet.engine.pinsError : ""
+                color: Look.danger
+                font.pixelSize: Look.line
+                wrapMode: Text.Wrap
+                Accessible.ignored: false
+                Accessible.role: Accessible.AlertMessage
+                Accessible.name: text
+            }
+            TaosButton {
+                objectName: "pinsRetryBtn"
+                text: qsTr("Try again")
+                onClicked: if (sheet.engine) sheet.engine.loadChannelPins(sheet.engine.selectedId)
+            }
+        }
+
+        EmptyState {
+            id: emptyState
+            objectName: "pinsEmptyState"
+            visible: sheet.engine && !sheet.engine.pinsLoading && sheet.engine.pinsError === "" && sheet.engine.channelPins.length === 0
+            Layout.fillWidth: true
             glyph: "pin"
             title: qsTr("No pinned messages")
             detail: qsTr("Pin an important message from its menu to find it here.")
@@ -76,7 +109,7 @@ C.Popup {
         ListView {
             id: pinList
             objectName: "pinsList"
-            visible: sheet.engine && !sheet.engine.pinsLoading && sheet.engine.channelPins.length > 0
+            visible: sheet.engine && !sheet.engine.pinsLoading && sheet.engine.pinsError === "" && sheet.engine.channelPins.length > 0
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
@@ -139,10 +172,8 @@ C.Popup {
                         size: sheet.phone ? Look.minHit : 30
                         accessibleName: qsTr("Unpin message")
                         onClicked: {
-                            if (sheet.engine) {
-                                sheet.engine.togglePin(modelData.id)
-                                sheet.engine.loadChannelPins(sheet.engine.selectedId)
-                            }
+                            if (sheet.engine)
+                                sheet.engine.unpinById(sheet.engine.selectedId, modelData.id)
                         }
                     }
                 }

@@ -324,7 +324,7 @@ Item {
                              || root.model.state === "streaming" || root.model.state === "error"
                              || root.model.reactionsText !== "" || root.model.replyCount > 0
                              || root.model.pinned || root.sending || root.failed
-                             || (root.own && root.model.receipt !== ""))
+                             || (root.own && root.model.isLatestOwn && root.model.receipt !== ""))
                     // show more
                     C.AbstractButton {
                         id: moreBtn
@@ -377,12 +377,17 @@ Item {
                         id: receiptRow
                         objectName: "receiptIndicator"
                         readonly property string rState: root.model.receipt || ""
-                        visible: root.own && !root.deleted && !root.sending && !root.failed && rState !== ""
+                        readonly property string rAt: root.model.receiptAt || ""
+                        readonly property string label: {
+                            const base = rState === "seen" ? qsTr("Seen") : (rState === "delivered" ? qsTr("Delivered") : qsTr("Sent"))
+                            return (rState !== "sent" && rAt !== "") ? (base + " \u00b7 " + rAt) : base
+                        }
+                        visible: root.own && root.model.isLatestOwn && !root.deleted && !root.sending && !root.failed && rState !== ""
                         x: parent.width - implicitWidth
                         spacing: 4
                         Accessible.ignored: false
                         Accessible.role: Accessible.StaticText
-                        Accessible.name: rState === "seen" ? qsTr("Seen") : (rState === "delivered" ? qsTr("Delivered") : qsTr("Sent"))
+                        Accessible.name: label
                         Glyph {
                             name: receiptRow.rState === "sent" ? "check" : "checks"
                             size: 13
@@ -390,7 +395,7 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                         }
                         TaosText {
-                            text: receiptRow.rState === "seen" ? qsTr("Seen") : (receiptRow.rState === "delivered" ? qsTr("Delivered") : qsTr("Sent"))
+                            text: receiptRow.label
                             font.pixelSize: Look.small
                             color: receiptRow.rState === "seen" ? Look.accent : Look.textTertiary
                         }

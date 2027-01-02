@@ -84,6 +84,12 @@ def seed():
         ws_tokens=[],  # the session of each chat socket opened
         sse_tokens=[], # the session of each event stream opened
         files={},      # stored_name -> {"bytes": bytes, "content_type": str, "filename": str}
+        agent_directory=[],
+        receipt_gets=[],
+        unpin_calls=[],
+        fail_pins=False,
+        fail_receipt_patch=False,
+        fail_unpin=False,
         seq=100,
     )
 
@@ -234,6 +240,8 @@ class H(fc.H):
         if path.startswith("/api/chat/channels/") and path.endswith("/notification-level"):
             return self.send_json({"level": chat.get("levels", {}).get(path.split("/")[4], "all")})
         if path.startswith("/api/chat/channels/") and path.endswith("/pins"):
+            if chat.get("fail_pins"):
+                return self.send_json({"error": "Pins unavailable"}, 500)
             cid = path.split("/")[4]
             with lk:
                 by_id = {m["id"]: m for m in chat.get("messages", {}).get(cid, [])}
@@ -251,6 +259,7 @@ class H(fc.H):
         if path.startswith("/api/chat/messages/") and path.endswith("/receipts"):
             mid = path.split("/")[4]
             with lk:
+                chat.setdefault("receipt_gets", []).append(mid)
                 recs = list(chat.get("receipts", {}).get(mid, []))
             return self.send_json({"receipts": recs})
         if path.startswith("/api/chat/channels/") and path.endswith("/messages"):
@@ -282,6 +291,10 @@ class H(fc.H):
             return
         if path == "/api/agents":
             return self.send_json(chat["agents"])
+        if path == "/api/agents/directory":
+            if chat.get("old_controller"):
+                return self.send_json({"error": "Not found"}, 404)
+            return self.send_json({"agents": chat.get("agent_directory", [])})
         if path == "/api/agents/archived":
             return self.send_json(chat["archived"])
         return fc.H.r_GET(self, path, q)
@@ -445,6 +458,8 @@ class H(fc.H):
             mid = body.get("message_id", "")
             if not mid:
                 return self.send_json({"error": "message_id required"}, 400)
+            if chat.get("fail_receipt_patch"):
+                return self.send_json({"error": "Receipt update failed"}, 500)
             with lk:
                 chat.setdefault("receipt_patches", []).append(mid)
             return self.send_json({"status": "marked"})
@@ -507,6 +522,10 @@ class H(fc.H):
             return self.send_json({"ok": True})
         if path.startswith("/api/chat/messages/") and path.endswith("/pin"):
             mid = path.split("/")[4]
+            with lk:
+                chat.setdefault("unpin_calls", []).append(mid)
+            if chat.get("fail_unpin"):
+                return self.send_json({"error": "Cannot unpin"}, 403)
             cid = None
             with lk:
                 for ch_id, pset in chat.get("pins", {}).items():
@@ -589,6 +608,8 @@ class H(fc.H):
                                                held_pages=chat["held_pages"], held_sends=chat["held_sends"], held_lists=chat["held_lists"],
                                                gets=chat["gets"], ws_tokens=chat["ws_tokens"], sse_tokens=chat["sse_tokens"],
                                                receipt_patches=chat.get("receipt_patches", []),
+                                               receipt_gets=chat.get("receipt_gets", []),
+                                               unpin_calls=chat.get("unpin_calls", []),
                                                levels=chat.get("levels", {})))
             b = self.body()
             if b.get("seed"):
@@ -608,9 +629,35 @@ class H(fc.H):
                     chat["pins"] = {k: set(v) for k, v in b["pins"].items()}
             if "agent_machine" in b:
                 with lk:
+                    dirs = {d.get("name"): d for d in chat.setdefault("agent_directory", [])}
+                    for name, mach in b["agent_machine"].items():
+                        d = dirs.get(name)
+                        if d is None:
+                            d = {"name": name}
+                            chat["agent_directory"].append(d)
+                            dirs[name] = d
+                        d["machine"] = mach
+            if "agent_host" in b:
+                with lk:
                     for a in chat["agents"]:
-                        if a.get("name") in b["agent_machine"]:
-                            a["machine"] = b["agent_machine"][a["name"]]
+                        if a.get("name") in b["agent_host"]:
+                            a["host"] = b["agent_host"][a["name"]]
+            if "agent_directory" in b:
+                with lk:
+                    chat["agent_directory"] = list(b["agent_directory"])
+            if "fail_pins" in b:
+                with lk:
+                    chat["fail_pins"] = bool(b["fail_pins"])
+            if "fail_receipt_patch" in b:
+                with lk:
+                    chat["fail_receipt_patch"] = bool(b["fail_receipt_patch"])
+            if "fail_unpin" in b:
+                with lk:
+                    chat["fail_unpin"] = bool(b["fail_unpin"])
+            if b.get("reset_receipt_tracking"):
+                with lk:
+                    chat["receipt_patches"] = []
+                    chat["receipt_gets"] = []
             if "agent_model" in b:
                 with lk:
                     for a in chat["agents"]:
