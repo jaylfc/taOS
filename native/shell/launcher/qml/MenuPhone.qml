@@ -11,8 +11,7 @@ Item {
     readonly property int bottomEdgeGuard: 24   // KWin overview owns the lowest 24 px
     property real openAmount: 0                 // 0 = home page, 1 = all-apps drawer open
     readonly property bool allOpen: openAmount >= 0.999
-    property bool drawerSettledOpen: false      // true once fully open (sort/layout synced after slide)
-    property string savedSort: ""
+    property bool drawerSettledOpen: false      // true once fully open
     property bool opening: false
     property bool scrollingGrid: false
     property bool suppressTiles: false
@@ -46,23 +45,14 @@ Item {
         grid.positionViewAtBeginning()
     }
 
-    // Drawer displays pre-built allAzRows from frame 1 (zero rebuild stutter during swipe).
-    // Sync sort/layout only once settled open, and restore the user's previous sort on close.
+    // Drawer displays pre-built allAzRows with zero rebuild or sort mutation on open, arrive, or close.
     onOpenAmountChanged: {
         if (openAmount >= 0.999 && !drawerSettledOpen) {
             drawerSettledOpen = true
-            savedSort = Launcher.menu.sort
-            Launcher.menu.setSort("az")
-            Launcher.menu.setLayout("phone-all")
-            Launcher.menu.setColumns("all", 4)
             drawer.forceActiveFocus()
         } else if (openAmount <= 0.001 && drawerSettledOpen) {
             drawerSettledOpen = false
-            if (savedSort !== "") {
-                Launcher.menu.setSort(savedSort)
-                savedSort = ""
-            }
-            Launcher.menu.setLayout("phone")
+            Launcher.menu.clearAzCursor()
         }
     }
 

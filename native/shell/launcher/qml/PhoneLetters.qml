@@ -18,8 +18,8 @@ Item {
 
     function go(i) {
         const n = Math.max(0, Math.min(letters.length - 1, i));
-        const row = Launcher.menu.rowForLetter(letters[n]);
-        const resolved = row >= 0 ? Launcher.menu.letterForRow(row) : letters[n];
+        const row = Launcher.menu.azRowForLetter(letters[n]);
+        const resolved = row >= 0 ? Launcher.menu.azLetterForRow(row) : letters[n];
         bubbleY = Math.max(0, Math.min(rail.height - bubble.height, (n + 0.5) * rail.step - bubble.height / 2));
         activeLetter = resolved !== "" ? resolved : letters[n];
         if (n === at) return;
@@ -28,7 +28,7 @@ Item {
     }
     function walk(by) {               // a screen reader steps over the letters without apps
         for (let i = at + by; i >= 0 && i < letters.length; i += by)
-            if (Launcher.menu.hasLetter(letters[i])) { go(i); return; }
+            if (Launcher.menu.azHasLetter(letters[i])) { go(i); return; }
     }
     onVisibleChanged: { at = -1; holding = false; activeLetter = ""; }
 
@@ -44,7 +44,7 @@ Item {
             required property int index
             required property string modelData
             // asked again whenever the list changes
-            readonly property bool present: { Launcher.menu.allCount; Launcher.menu.sort; return Launcher.menu.hasLetter(modelData); }
+            readonly property bool present: { Launcher.menu.allAzRows; return Launcher.menu.azHasLetter(modelData); }
             y: index * rail.step
             width: rail.width; height: rail.step
             horizontalAlignment: Text.AlignHCenter

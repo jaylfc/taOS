@@ -30,37 +30,27 @@ FocusScope {
             drawerList.positionViewAtBeginning()
             return
         }
-        const azRow = Launcher.menu.azRowForLetter(Launcher.menu.letterForRow(row))
-        if (azRow >= 0)
-            drawerList.positionViewAtIndex(azRow, ListView.Beginning)
+        drawerList.positionViewAtIndex(row, ListView.Beginning)
     }
-    function ensureCursorVisible() {
-        if (Launcher.menu.zone !== "all") return
-        const row = Launcher.menu.azRowForAppIndex(Launcher.menu.index)
+    function moveCursor(dx, dy) {
+        const row = Launcher.menu.moveAz(dx, dy)
         if (row >= 0)
             drawerList.positionViewAtIndex(row, ListView.Contain)
     }
 
-    Connections {
-        target: Launcher.menu
-        function onCursorChanged() {
-            if (d.isOpen) d.ensureCursorVisible()
-        }
-    }
-
-    Keys.onUpPressed: (e) => { if (d.isOpen) { Launcher.menu.move(0, -1); d.ensureCursorVisible(); e.accepted = true } }
-    Keys.onDownPressed: (e) => { if (d.isOpen) { Launcher.menu.move(0, 1); d.ensureCursorVisible(); e.accepted = true } }
-    Keys.onLeftPressed: (e) => { if (d.isOpen) { Launcher.menu.move(-1, 0); d.ensureCursorVisible(); e.accepted = true } }
-    Keys.onRightPressed: (e) => { if (d.isOpen) { Launcher.menu.move(1, 0); d.ensureCursorVisible(); e.accepted = true } }
+    Keys.onUpPressed: (e) => { if (d.isOpen) { d.moveCursor(0, -1); e.accepted = true } }
+    Keys.onDownPressed: (e) => { if (d.isOpen) { d.moveCursor(0, 1); e.accepted = true } }
+    Keys.onLeftPressed: (e) => { if (d.isOpen) { d.moveCursor(-1, 0); e.accepted = true } }
+    Keys.onRightPressed: (e) => { if (d.isOpen) { d.moveCursor(1, 0); e.accepted = true } }
     Keys.onReturnPressed: (e) => {
-        if (d.isOpen && Launcher.menu.zone === "all") {
-            if (Launcher.menu.enter()) d.appLaunched()
+        if (d.isOpen && Launcher.menu.selectedAzId !== "") {
+            if (Launcher.menu.enterAz()) d.appLaunched()
             e.accepted = true
         }
     }
     Keys.onEnterPressed: (e) => {
-        if (d.isOpen && Launcher.menu.zone === "all") {
-            if (Launcher.menu.enter()) d.appLaunched()
+        if (d.isOpen && Launcher.menu.selectedAzId !== "") {
+            if (Launcher.menu.enterAz()) d.appLaunched()
             e.accepted = true
         }
     }
@@ -158,17 +148,17 @@ FocusScope {
                         hasIcon: modelData.hasIcon
                         locationLabel: modelData.locationLabel
                         locationKind: modelData.locationKind
-                        selected: Launcher.menu.zone === "all" && Launcher.menu.index === modelData.index
+                        selected: Launcher.menu.selectedAzId !== "" && Launcher.menu.selectedAzId === modelData.appId
                         onActivated: {
-                            if (d.suppressTiles || d.closing) return
-                            Launcher.menu.activate("all", modelData.index)
+                            if (!d.isOpen || d.suppressTiles || d.closing) return
+                            Launcher.menu.activateById(modelData.appId)
                             d.appLaunched()
                         }
                         onContextRequested: {
-                            if (d.suppressTiles || d.closing) return
-                            Launcher.menu.openContextFor("all", modelData.index)
+                            if (!d.isOpen || d.suppressTiles || d.closing) return
+                            Launcher.menu.openContextById(modelData.appId)
                         }
-                        onHovered: Launcher.menu.hover("all", modelData.index)
+                        onHovered: Launcher.menu.hoverAzById(modelData.appId)
                     }
                 }
             }
@@ -269,6 +259,10 @@ FocusScope {
                     tracking = true
                     d.suppressTiles = false
                     samples = []
+                    if (Launcher.menu.contextOpen || Launcher.menu.infoOpen) {
+                        ignored = true
+                        return
+                    }
                     const pressLocal = d.mapFromItem(null, point.scenePressPosition)
                     pressLocalY = pressLocal.y
                     d.dragStartY = point.scenePressPosition.y
@@ -281,6 +275,10 @@ FocusScope {
             }
             onPointChanged: {
                 if (!active || !tracking || ignored) return
+                if (Launcher.menu.contextOpen || Launcher.menu.infoOpen) {
+                    ignored = true
+                    return
+                }
                 const curY = point.scenePosition.y
                 recordSample(curY)
                 const dy = curY - d.dragStartY

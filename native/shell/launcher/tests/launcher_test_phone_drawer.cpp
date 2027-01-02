@@ -4,6 +4,7 @@
 #include <QAccessible>
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QPointer>
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickView>
@@ -198,11 +199,17 @@ private slots:
         QVERIFY2(tile("Echo") && tile("Echo")->isVisible(), "pinned tile hidden at openAmount=0.5!");
         const QImage halfImg = m_view->grabWindow().convertToFormat(QImage::Format_RGB32);
         const QColor halfPx = halfImg.pixelColor(sample);
-        // Must be dimmed by ~20% (0.4 * 0.5) toward Style.scrim, not hidden or opaque.
-        QVERIFY2(halfPx != closedPx, "pinned tile not dimmed at openAmount=0.5");
-        QVERIFY2(halfPx != QColor(0, 0, 0), "pinned tile became pure black at half-open");
-        const int diff = qAbs(halfPx.red() - closedPx.red()) + qAbs(halfPx.green() - closedPx.green()) + qAbs(halfPx.blue() - closedPx.blue());
-        QVERIFY2(diff >= 2 && diff < 260, qPrintable(QStringLiteral("unexpected dim delta %1 (%2 -> %3)").arg(diff).arg(closedPx.name(), halfPx.name())));
+        // Must match closedPx blended with Style.scrim at opacity 0.2 (0.4 * 0.5).
+        const QColor scrim = m_style->scrim();
+        const double a = 0.4 * 0.5;
+        const QColor expected(qRound(closedPx.red() * (1.0 - a) + scrim.red() * a),
+                              qRound(closedPx.green() * (1.0 - a) + scrim.green() * a),
+                              qRound(closedPx.blue() * (1.0 - a) + scrim.blue() * a));
+        QVERIFY2(qAbs(halfPx.red() - expected.red()) <= 8
+                 && qAbs(halfPx.green() - expected.green()) <= 8
+                 && qAbs(halfPx.blue() - expected.blue()) <= 8,
+                 qPrintable(QStringLiteral("halfPx=%1 expected=%2 closed=%3 scrim=%4")
+                            .arg(halfPx.name(), expected.name(), closedPx.name(), scrim.name())));
         QCOMPARE(root()->property("overWallpaper").toBool(), true);
     }
 
@@ -296,7 +303,7 @@ private slots:
         mc()->setSort("category");
         touchTap(text("All apps"));
         QTRY_VERIFY(openAmount() >= 0.99);
-        QCOMPARE(mc()->sort(), QStringLiteral("az"));
+        QCOMPARE(mc()->sort(), QStringLiteral("category"));
 
         QQuickItem *grab = named("drawerGrab");
         QVERIFY(grab && grab->isVisible());
@@ -452,12 +459,80 @@ private slots:
         load({ 393, 873 }, 0, true);
         QElapsedTimer t; t.start();
         named("phonePage")->setProperty("openAmount", 0.01);
-        const qint64 ms = t.elapsed();
-        qInfo("first step %lld ms for 150 apps", ms);
+        const qint64 stepMs = t.elapsed();
+        named("phonePage")->setProperty("openAmount", 0.98);
+        QTest::qWait(40);
+        t.restart();
+        named("phonePage")->setProperty("openAmount", 1.0);
+        const qint64 arriveMs = t.elapsed();
+        QTest::qWait(40);
+        t.restart();
+        named("phonePage")->setProperty("openAmount", 0.0);
+        const qint64 closeMs = t.elapsed();
+        qInfo("150 apps: first step %lld ms, arrive %lld ms, close %lld ms", stepMs, arriveMs, closeMs);
         m_apps = origApps;
         m_menu = origMenu;
         m_c->setMenu(m_menu, std::make_shared<ActionMenu>([](const QString &) { return true; }));
-        QVERIFY2(ms < 8, qPrintable(QStringLiteral("first step took %1 ms (>= 8 ms)").arg(ms)));
+        QVERIFY2(stepMs < 8, qPrintable(QStringLiteral("first step took %1 ms (>= 8 ms)").arg(stepMs)));
+        QVERIFY2(arriveMs < 8, qPrintable(QStringLiteral("arrive took %1 ms (>= 8 ms)").arg(arriveMs)));
+        QVERIFY2(closeMs < 8, qPrintable(QStringLiteral("close took %1 ms (>= 8 ms)").arg(closeMs)));
+    }
+
+    QString chosen() {
+        QQuickItem *s = pointertest::findItem(named("phoneDrawer"), [](QQuickItem *i) { return has(i, "appId") && i->property("selected").toBool(); });
+        return s ? s->property("name").toString() : QStringLiteral("none");
+    }
+    void q1_tapWhileItStillSlidesStartsNoOtherApp() {
+        load({ 393, 873 }, 12, false);
+        touchTap(text("All apps"));
+        QTRY_VERIFY(openAmount() > 0.85);
+        QQuickItem *t = drawerTile("Bravo");
+        QVERIFY(t);
+        const qreal at = openAmount();
+        touchPress(centre(t)); touchRelease(centre(t));
+        QTest::qWait(400);
+        const QString s = started().join(",");
+        QVERIFY2(s.isEmpty() || s == "started-bravo", qPrintable(QStringLiteral("tapped Bravo at %1, got %2").arg(at).arg(s)));
+    }
+    void q2_nothingIsRebuiltWhenItArrives() {
+        load({ 393, 873 }, 12, true);
+        QQuickItem *page = named("phonePage");
+        page->setProperty("openAmount", 0.98); QTest::qWait(80);
+        QPointer<QQuickItem> t = drawerTile("Bravo");
+        QVERIFY(t);
+        QElapsedTimer e; e.start();
+        page->setProperty("openAmount", 1.0);
+        const qint64 ms = e.elapsed();
+        QTest::qWait(50);
+        qInfo("arriving %lld ms", ms);
+        QVERIFY2(t && drawerTile("Bravo") == t, "the tiles were made again at the end of the slide");
+    }
+    void q3_lettersAreTheSameHalfOpen() {
+        load({ 393, 873 }, 12, true);
+        QQuickItem *page = named("phonePage");
+        const auto col = [&] { QTest::qWait(150); QQuickItem *l = pointertest::findItem(named("letterRail"), [](QQuickItem *i) { return i->property("text").toString() == "B"; }); return l ? l->property("color").value<QColor>().name(QColor::HexArgb) + QString::number(l->opacity()) : QStringLiteral("?"); };
+        page->setProperty("openAmount", 0.5); const QString a = col();
+        page->setProperty("openAmount", 1.0); const QString b = col();
+        QCOMPARE(a, b);
+    }
+    void q4_downGoesToTheAppBelow() {
+        load({ 393, 873 }, 12, true);
+        touchTap(text("All apps")); QTRY_VERIFY(openAmount() >= 0.99); QTest::qWait(100);
+        for (int i = 0; i < 3 && chosen() != "Albatross"; ++i) QTest::keyClick(m_view.get(), i ? Qt::Key_Up : Qt::Key_Down);
+        QCOMPARE(chosen(), QStringLiteral("Albatross"));
+        QTest::keyClick(m_view.get(), Qt::Key_Down);
+        QCOMPARE(chosen(), QStringLiteral("Balloon"));
+    }
+    void q5_holdThenPullInTheListKeepsItOpen() {
+        load({ 393, 873 }, 12, false);
+        touchTap(text("All apps")); QTRY_VERIFY(openAmount() >= 0.99); QTest::qWait(100);
+        const QPoint c = centre(drawerTile("Alpha"));
+        touchPress(c); QTest::qWait(1000);
+        QVERIFY(mc()->property("contextOpen").toBool());
+        for (int i = 1; i <= 8; ++i) touchMove(c + QPoint(0, 30 * i), 16);
+        const qreal a = openAmount();
+        touchRelease(c + QPoint(0, 240));
+        QVERIFY2(a > 0.99, qPrintable(QString::number(a)));
     }
 
     void capture_jmk46h_shots() {
