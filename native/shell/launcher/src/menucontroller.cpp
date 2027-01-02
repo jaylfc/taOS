@@ -149,6 +149,7 @@ void MenuController::reload() {
     for (const MenuSection &s : m_sort == QLatin1String("az") ? m_apps->byLetter() : m_apps->byCategory())
         for (const MenuApp &a : s.apps) { all << a; sec << s.title; }
     m_all.setApps(all, sec);
+    rebuildAzRows();
     m_footer.clear();
     if (m_apps->find(QStringLiteral("my.taos.settings")).valid() || executableExists(QStringLiteral("taos-settings"))) m_footer << Footer{ QStringLiteral("settings"), QStringLiteral("Settings") };
     if (!filesDesktopId(*m_apps).isEmpty() || executableExists(QStringLiteral("xdg-open"))) m_footer << Footer{ QStringLiteral("files"), QStringLiteral("Files") };
@@ -211,8 +212,185 @@ int MenuController::rowForLetter(const QString &letter) const {
 }
 
 bool MenuController::hasLetter(const QString &letter) const {
+    if (m_style == QLatin1String("phone")) return azHasLetter(letter);
     const int row = rowForLetter(letter);
     return row >= 0 && m_all.data(m_all.index(row), AppListModel::SectionRole).toString() == letter;
+}
+
+void MenuController::rebuildAzRows() {
+    m_azRows.clear();
+    m_azApps.clear();
+    m_azRowByApp.clear();
+    for (const MenuSection &s : m_apps->byLetter()) {
+        m_azRows.append(QVariantMap{
+            { QStringLiteral("kind"), QStringLiteral("heading") },
+            { QStringLiteral("letter"), s.title },
+            { QStringLiteral("section"), s.title },
+            { QStringLiteral("firstInSection"), true },
+            { QStringLiteral("tiles"), QVariantList{} },
+        });
+        QVariantList chunk;
+        for (const MenuApp &a : s.apps) {
+            const int appIdx = m_azApps.size();
+            m_azApps.append(a);
+            m_azRowByApp.append(m_azRows.size());
+            chunk.append(QVariantMap{
+                { QStringLiteral("index"), appIdx },
+                { QStringLiteral("appId"), a.id },
+                { QStringLiteral("name"), a.name },
+                { QStringLiteral("icon"), RowModel::iconUrl(a.icon) },
+                { QStringLiteral("hasIcon"), !RowModel::iconUrl(a.icon).isEmpty() },
+                { QStringLiteral("locationLabel"), a.locationLabel },
+                { QStringLiteral("locationKind"), QString::fromLatin1(taos::locationKindName(a.locationKind)) },
+            });
+            if (chunk.size() == 4) {
+                m_azRows.append(QVariantMap{
+                    { QStringLiteral("kind"), QStringLiteral("tiles") },
+                    { QStringLiteral("letter"), QString() },
+                    { QStringLiteral("section"), QString() },
+                    { QStringLiteral("firstInSection"), false },
+                    { QStringLiteral("tiles"), chunk },
+                });
+                chunk.clear();
+            }
+        }
+        if (!chunk.isEmpty()) {
+            m_azRows.append(QVariantMap{
+                { QStringLiteral("kind"), QStringLiteral("tiles") },
+                { QStringLiteral("letter"), QString() },
+                { QStringLiteral("section"), QString() },
+                { QStringLiteral("firstInSection"), false },
+                { QStringLiteral("tiles"), chunk },
+            });
+        }
+    }
+    if (!m_selectedAzId.isEmpty() && azIndexOf(m_selectedAzId) < 0) {
+        m_selectedAzId.clear();
+        emit azCursorChanged();
+    }
+}
+
+int MenuController::azIndexOf(const QString &appId) const {
+    if (appId.isEmpty()) return -1;
+    for (int i = 0; i < m_azApps.size(); ++i)
+        if (m_azApps[i].id == appId) return i;
+    return -1;
+}
+
+QString MenuController::selectedAzId() const {
+    return m_selectedAzId;
+}
+
+bool MenuController::azHasLetter(const QString &letter) const {
+    for (const QVariant &v : m_azRows) {
+        const QVariantMap row = v.toMap();
+        if (row.value(QStringLiteral("kind")).toString() == QLatin1String("heading")
+            && row.value(QStringLiteral("letter")).toString() == letter)
+            return true;
+    }
+    return false;
+}
+
+int MenuController::azRowForLetter(const QString &letter) const {
+    if (m_azRows.isEmpty()) return -1;
+    const auto rank = [](const QString &s) { return s == QLatin1String("#") ? QChar(0xffff) : s.isEmpty() ? QChar() : s.at(0); };
+    int last = 0;
+    for (int i = 0; i < m_azRows.size(); ++i) {
+        const QVariantMap row = m_azRows[i].toMap();
+        if (row.value(QStringLiteral("kind")).toString() != QLatin1String("heading")) continue;
+        if (rank(row.value(QStringLiteral("letter")).toString()) >= rank(letter)) return i;
+        last = i;
+    }
+    return last;
+}
+
+QString MenuController::azLetterForRow(int azRow) const {
+    if (azRow < 0 || azRow >= m_azRows.size()) return {};
+    return m_azRows[azRow].toMap().value(QStringLiteral("letter")).toString();
+}
+
+void MenuController::activateById(const QString &appId) {
+    if (appId.isEmpty()) return;
+    const MenuApp a = m_apps->find(appId);
+    if (a.valid()) performApp(a);
+}
+
+void MenuController::openContextById(const QString &appId) {
+    if (appId.isEmpty()) return;
+    const MenuApp a = m_apps->find(appId);
+    if (!a.valid()) return;
+    hoverAzById(appId);
+    m_ctxApp = a;
+    m_ctx = m_apps->contextActions(a);
+    m_ctxIdx = 0;
+    m_confirmId.clear();
+    emit contextChanged();
+}
+
+void MenuController::hoverAzById(const QString &appId) {
+    if (azIndexOf(appId) < 0) return;
+    if (m_selectedAzId != appId) {
+        m_selectedAzId = appId;
+        emit azCursorChanged();
+    }
+}
+
+int MenuController::moveAz(int dx, int dy) {
+    if (m_azApps.isEmpty()) return -1;
+    const int curIdx = azIndexOf(m_selectedAzId);
+    if (curIdx < 0) {
+        m_selectedAzId = m_azApps.first().id;
+        emit azCursorChanged();
+        return m_azRowByApp.value(0, 0);
+    }
+    if (dx != 0) {
+        const int next = qBound(0, curIdx + (dx > 0 ? 1 : -1), m_azApps.size() - 1);
+        if (next != curIdx) {
+            m_selectedAzId = m_azApps[next].id;
+            emit azCursorChanged();
+        }
+        return m_azRowByApp.value(next, 0);
+    }
+    if (dy != 0) {
+        const int curRow = m_azRowByApp.value(curIdx, -1);
+        if (curRow < 0 || curRow >= m_azRows.size()) return -1;
+        const QVariantList curTiles = m_azRows[curRow].toMap().value(QStringLiteral("tiles")).toList();
+        int col = 0;
+        for (int c = 0; c < curTiles.size(); ++c) {
+            if (curTiles[c].toMap().value(QStringLiteral("index")).toInt() == curIdx) {
+                col = c;
+                break;
+            }
+        }
+        const int step = dy > 0 ? 1 : -1;
+        for (int r = curRow + step; r >= 0 && r < m_azRows.size(); r += step) {
+            const QVariantMap row = m_azRows[r].toMap();
+            if (row.value(QStringLiteral("kind")).toString() != QLatin1String("tiles")) continue;
+            const QVariantList tiles = row.value(QStringLiteral("tiles")).toList();
+            if (tiles.isEmpty()) continue;
+            const int targetCol = qMin(col, tiles.size() - 1);
+            const int nextIdx = tiles[targetCol].toMap().value(QStringLiteral("index")).toInt();
+            if (nextIdx >= 0 && nextIdx < m_azApps.size() && nextIdx != curIdx) {
+                m_selectedAzId = m_azApps[nextIdx].id;
+                emit azCursorChanged();
+            }
+            return r;
+        }
+        return curRow;
+    }
+    return m_azRowByApp.value(curIdx, 0);
+}
+
+bool MenuController::enterAz() {
+    const int idx = azIndexOf(m_selectedAzId);
+    if (idx < 0) return false;
+    return performApp(m_azApps[idx]);
+}
+
+void MenuController::clearAzCursor() {
+    if (m_selectedAzId.isEmpty()) return;
+    m_selectedAzId.clear();
+    emit azCursorChanged();
 }
 
 void MenuController::setColumns(const QString &zone, int columns) {

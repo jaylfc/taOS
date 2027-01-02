@@ -85,6 +85,8 @@ class MenuController : public QObject {
     Q_PROPERTY(QStringList footerLabels READ footerLabels NOTIFY footerChanged)
     Q_PROPERTY(int pinnedCount READ pinnedCount NOTIFY modelsChanged)
     Q_PROPERTY(int allCount READ allCount NOTIFY modelsChanged)
+    Q_PROPERTY(QVariantList allAzRows READ allAzRows NOTIFY modelsChanged)
+    Q_PROPERTY(QString selectedAzId READ selectedAzId NOTIFY azCursorChanged)
     Q_PROPERTY(QString currentName READ currentName NOTIFY cursorChanged)
     Q_PROPERTY(bool touch READ touch NOTIFY touchChanged)            // phone style: words for a finger, no key names
     Q_PROPERTY(int recentCount READ recentCount NOTIFY modelsChanged)
@@ -131,6 +133,8 @@ public:
     QStringList footerLabels() const;
     int pinnedCount() const { return m_pinned.count(); }
     int allCount() const { return m_all.count(); }
+    QVariantList allAzRows() const { return m_azRows; }
+    QString selectedAzId() const;
     int recentCount() const { return m_recent.count(); }
     QString currentName() const { return currentApp().name; }
     bool touch() const { return m_style.startsWith(QLatin1String("phone")); }
@@ -139,6 +143,15 @@ public:
     // last one the last. -1: the list is not by letter, or empty.
     Q_INVOKABLE int rowForLetter(const QString &letter) const;
     Q_INVOKABLE bool hasLetter(const QString &letter) const;
+    Q_INVOKABLE bool azHasLetter(const QString &letter) const;
+    Q_INVOKABLE int azRowForLetter(const QString &letter) const;
+    Q_INVOKABLE QString azLetterForRow(int azRow) const;
+    Q_INVOKABLE void activateById(const QString &appId);
+    Q_INVOKABLE void openContextById(const QString &appId);
+    Q_INVOKABLE void hoverAzById(const QString &appId);
+    Q_INVOKABLE int moveAz(int dx, int dy);
+    Q_INVOKABLE bool enterAz();
+    Q_INVOKABLE void clearAzCursor();
     Q_INVOKABLE bool quickAction(const QString &actionId);     // run one action node by id (the text style's gestures)
     MenuNav &nav() { return m_nav; }
     // the app under the cursor, or an empty one
@@ -184,6 +197,7 @@ signals:
     void sortChanged();
     void actionsModeChanged();
     void cursorChanged();
+    void azCursorChanged();
     void contextChanged();
     void footerChanged();
     void modelsChanged();
@@ -191,6 +205,7 @@ signals:
 
 private:
     void reload();
+    void rebuildAzRows();
     void splitPins();
     void syncNav();
     void refreshActions();
@@ -207,6 +222,11 @@ private:
     MenuNav m_nav;
     Perform m_perform;
     std::function<void(const QString &)> m_notify;
+    QVariantList m_azRows;
+    QList<taos::search::MenuApp> m_azApps;
+    QList<int> m_azRowByApp;
+    int azIndexOf(const QString &appId) const;
+    QString m_selectedAzId;
     QString m_sort = QStringLiteral("category"), m_style = QStringLiteral("centered"), m_filter;
     bool m_actionsMode = false, m_infoOpen = false, m_powerOpen = false;
     QStringList m_path;

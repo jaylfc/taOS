@@ -50,6 +50,7 @@ set(TAOS_LAUNCHER_QML
     qml/MenuRing.qml
     qml/MenuText.qml
     qml/MenuPhone.qml
+    qml/PhoneDrawer.qml
     qml/PhoneTile.qml
     qml/PhoneDock.qml
     qml/PhoneLetters.qml
@@ -125,6 +126,14 @@ qt_add_resources(launcher_test_phone_home phone_home_test_resources
     FILES ${TAOS_LAUNCHER_QML})
 target_link_libraries(launcher_test_phone_home PRIVATE taos_common Qt6::Quick Qt6::Qml)
 set_tests_properties(launcher_test_phone_home PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 120)
+
+taos_launcher_test(launcher_test_phone_drawer)
+qt_add_resources(launcher_test_phone_drawer phone_drawer_test_resources
+    PREFIX /taos/launcher
+    BASE ${CMAKE_CURRENT_SOURCE_DIR}
+    FILES ${TAOS_LAUNCHER_QML})
+target_link_libraries(launcher_test_phone_drawer PRIVATE taos_common Qt6::Quick Qt6::Qml)
+set_tests_properties(launcher_test_phone_drawer PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LC_ALL=C" TIMEOUT 120)
 # Real QML offscreen blur-panel test for Launcher.qml + Glass.qml.
 taos_launcher_test(launcher_test_glass)
 qt_add_resources(launcher_test_glass glass_test_resources
