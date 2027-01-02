@@ -535,6 +535,45 @@ private slots:
         QVERIFY2(a > 0.99, qPrintable(QString::number(a)));
     }
 
+    void openSheetOn(const char *n) {
+        load({ 393, 873 }, 12, true);
+        touchTap(text("All apps")); QTRY_VERIFY(openAmount() >= 0.99); QTest::qWait(100);
+        const QPoint c = centre(drawerTile(n));
+        touchPress(c); QTest::qWait(1000); touchRelease(c); QTest::qWait(100);
+        QVERIFY(mc()->property("contextOpen").toBool());
+    }
+    void r1_escapeClosesTheSheetFirst() {
+        openSheetOn("Bravo");
+        QTest::keyClick(m_view.get(), Qt::Key_Escape); QTest::qWait(60);
+        QVERIFY(!mc()->property("contextOpen").toBool());
+        QCOMPARE(openAmount(), 1.0);
+        QTest::keyClick(m_view.get(), Qt::Key_Escape);
+        QTRY_COMPARE(openAmount(), 0.0);
+    }
+    void r2_arrowsAndEnterBelongToTheSheet() {
+        openSheetOn("Bravo");
+        const QString before = mc()->selectedAzId();
+        QTest::keyClick(m_view.get(), Qt::Key_Down);
+        QCOMPARE(mc()->selectedAzId(), before);
+        QTest::keyClick(m_view.get(), Qt::Key_Up);
+        QTest::keyClick(m_view.get(), Qt::Key_Return); QTest::qWait(150);
+        QVERIFY(!mc()->property("contextOpen").toBool());
+    }
+    void r3_theChosenAppStaysTheSameWhenTheListChanges() {
+        load({ 393, 873 }, 12, true);
+        touchTap(text("All apps")); QTRY_VERIFY(openAmount() >= 0.99); QTest::qWait(100);
+        mc()->hoverAzById("bravo.desktop");
+        QCOMPARE(mc()->selectedAzId(), QStringLiteral("bravo.desktop"));
+        const QString f = m_tmp.path() + "/apps/aardva.desktop";
+        { QFile n(f); QVERIFY(n.open(QIODevice::WriteOnly)); n.write("[Desktop Entry]\nType=Application\nName=Aardvark\nExec=true\nCategories=Network;\n"); }
+        m_apps->prepare(); m_menu->refresh(); mc()->setSort("az"); mc()->setSort("category"); QTest::qWait(300);
+        const bool seen = drawerTile("Aardvark");
+        const QString now = mc()->selectedAzId();
+        QFile::remove(f); m_apps->prepare(); m_menu->refresh(); mc()->setSort("az"); mc()->setSort("category");
+        if (!seen) QSKIP("the new app did not reach the list");
+        QCOMPARE(now, QStringLiteral("bravo.desktop"));
+    }
+
     void capture_jmk46h_shots() {
         const QString outDir = qEnvironmentVariable("JMK46H_SHOTS_DIR");
         if (outDir.isEmpty()) QSKIP("JMK46H_SHOTS_DIR not set");

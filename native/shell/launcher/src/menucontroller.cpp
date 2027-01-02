@@ -264,11 +264,21 @@ void MenuController::rebuildAzRows() {
             });
         }
     }
-    if (m_azIndex >= m_azApps.size()) m_azIndex = m_azApps.isEmpty() ? -1 : m_azApps.size() - 1;
+    if (!m_selectedAzId.isEmpty() && azIndexOf(m_selectedAzId) < 0) {
+        m_selectedAzId.clear();
+        emit azCursorChanged();
+    }
+}
+
+int MenuController::azIndexOf(const QString &appId) const {
+    if (appId.isEmpty()) return -1;
+    for (int i = 0; i < m_azApps.size(); ++i)
+        if (m_azApps[i].id == appId) return i;
+    return -1;
 }
 
 QString MenuController::selectedAzId() const {
-    return (m_azIndex >= 0 && m_azIndex < m_azApps.size()) ? m_azApps[m_azIndex].id : QString();
+    return m_selectedAzId;
 }
 
 bool MenuController::azHasLetter(const QString &letter) const {
@@ -318,39 +328,36 @@ void MenuController::openContextById(const QString &appId) {
 }
 
 void MenuController::hoverAzById(const QString &appId) {
-    for (int i = 0; i < m_azApps.size(); ++i) {
-        if (m_azApps[i].id == appId) {
-            if (m_azIndex != i) {
-                m_azIndex = i;
-                emit azCursorChanged();
-            }
-            return;
-        }
+    if (azIndexOf(appId) < 0) return;
+    if (m_selectedAzId != appId) {
+        m_selectedAzId = appId;
+        emit azCursorChanged();
     }
 }
 
 int MenuController::moveAz(int dx, int dy) {
     if (m_azApps.isEmpty()) return -1;
-    if (m_azIndex < 0) {
-        m_azIndex = 0;
+    const int curIdx = azIndexOf(m_selectedAzId);
+    if (curIdx < 0) {
+        m_selectedAzId = m_azApps.first().id;
         emit azCursorChanged();
         return m_azRowByApp.value(0, 0);
     }
     if (dx != 0) {
-        const int next = qBound(0, m_azIndex + (dx > 0 ? 1 : -1), m_azApps.size() - 1);
-        if (next != m_azIndex) {
-            m_azIndex = next;
+        const int next = qBound(0, curIdx + (dx > 0 ? 1 : -1), m_azApps.size() - 1);
+        if (next != curIdx) {
+            m_selectedAzId = m_azApps[next].id;
             emit azCursorChanged();
         }
-        return m_azRowByApp.value(m_azIndex, 0);
+        return m_azRowByApp.value(next, 0);
     }
     if (dy != 0) {
-        const int curRow = m_azRowByApp.value(m_azIndex, -1);
+        const int curRow = m_azRowByApp.value(curIdx, -1);
         if (curRow < 0 || curRow >= m_azRows.size()) return -1;
         const QVariantList curTiles = m_azRows[curRow].toMap().value(QStringLiteral("tiles")).toList();
         int col = 0;
         for (int c = 0; c < curTiles.size(); ++c) {
-            if (curTiles[c].toMap().value(QStringLiteral("index")).toInt() == m_azIndex) {
+            if (curTiles[c].toMap().value(QStringLiteral("index")).toInt() == curIdx) {
                 col = c;
                 break;
             }
@@ -363,25 +370,26 @@ int MenuController::moveAz(int dx, int dy) {
             if (tiles.isEmpty()) continue;
             const int targetCol = qMin(col, tiles.size() - 1);
             const int nextIdx = tiles[targetCol].toMap().value(QStringLiteral("index")).toInt();
-            if (nextIdx != m_azIndex) {
-                m_azIndex = nextIdx;
+            if (nextIdx >= 0 && nextIdx < m_azApps.size() && nextIdx != curIdx) {
+                m_selectedAzId = m_azApps[nextIdx].id;
                 emit azCursorChanged();
             }
             return r;
         }
         return curRow;
     }
-    return m_azRowByApp.value(m_azIndex, 0);
+    return m_azRowByApp.value(curIdx, 0);
 }
 
 bool MenuController::enterAz() {
-    if (m_azIndex < 0 || m_azIndex >= m_azApps.size()) return false;
-    return performApp(m_azApps[m_azIndex]);
+    const int idx = azIndexOf(m_selectedAzId);
+    if (idx < 0) return false;
+    return performApp(m_azApps[idx]);
 }
 
 void MenuController::clearAzCursor() {
-    if (m_azIndex < 0) return;
-    m_azIndex = -1;
+    if (m_selectedAzId.isEmpty()) return;
+    m_selectedAzId.clear();
     emit azCursorChanged();
 }
 

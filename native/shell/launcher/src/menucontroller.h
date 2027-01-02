@@ -225,7 +225,8 @@ private:
     QVariantList m_azRows;
     QList<taos::search::MenuApp> m_azApps;
     QList<int> m_azRowByApp;
-    int m_azIndex = -1;
+    int azIndexOf(const QString &appId) const;
+    QString m_selectedAzId;
     QString m_sort = QStringLiteral("category"), m_style = QStringLiteral("centered"), m_filter;
     bool m_actionsMode = false, m_infoOpen = false, m_powerOpen = false;
     QStringList m_path;

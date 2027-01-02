@@ -38,27 +38,46 @@ FocusScope {
             drawerList.positionViewAtIndex(row, ListView.Contain)
     }
 
-    Keys.onUpPressed: (e) => { if (d.isOpen) { d.moveCursor(0, -1); e.accepted = true } }
-    Keys.onDownPressed: (e) => { if (d.isOpen) { d.moveCursor(0, 1); e.accepted = true } }
-    Keys.onLeftPressed: (e) => { if (d.isOpen) { d.moveCursor(-1, 0); e.accepted = true } }
-    Keys.onRightPressed: (e) => { if (d.isOpen) { d.moveCursor(1, 0); e.accepted = true } }
+    readonly property bool sheetOpen: Launcher.menu.contextOpen || Launcher.menu.infoOpen
+
+    Keys.onUpPressed: (e) => {
+        if (!d.isOpen) return
+        if (d.sheetOpen) Launcher.menu.move(0, -1)
+        else d.moveCursor(0, -1)
+        e.accepted = true
+    }
+    Keys.onDownPressed: (e) => {
+        if (!d.isOpen) return
+        if (d.sheetOpen) Launcher.menu.move(0, 1)
+        else d.moveCursor(0, 1)
+        e.accepted = true
+    }
+    Keys.onLeftPressed: (e) => {
+        if (!d.isOpen) return
+        if (!d.sheetOpen) d.moveCursor(-1, 0)
+        e.accepted = true
+    }
+    Keys.onRightPressed: (e) => {
+        if (!d.isOpen) return
+        if (!d.sheetOpen) d.moveCursor(1, 0)
+        e.accepted = true
+    }
     Keys.onReturnPressed: (e) => {
-        if (d.isOpen && Launcher.menu.selectedAzId !== "") {
-            if (Launcher.menu.enterAz()) d.appLaunched()
-            e.accepted = true
-        }
+        if (!d.isOpen) return
+        if (d.sheetOpen) Launcher.menu.enter()
+        else if (Launcher.menu.selectedAzId !== "" && Launcher.menu.enterAz()) d.appLaunched()
+        e.accepted = true
     }
     Keys.onEnterPressed: (e) => {
-        if (d.isOpen && Launcher.menu.selectedAzId !== "") {
-            if (Launcher.menu.enterAz()) d.appLaunched()
-            e.accepted = true
-        }
+        if (!d.isOpen) return
+        if (d.sheetOpen) Launcher.menu.enter()
+        else if (Launcher.menu.selectedAzId !== "" && Launcher.menu.enterAz()) d.appLaunched()
+        e.accepted = true
     }
     Keys.onEscapePressed: (e) => {
-        if (d.isOpen) {
-            d.closeRequested()
-            e.accepted = true
-        }
+        if (!d.isOpen) return
+        if (!Launcher.menu.back()) d.closeRequested()
+        e.accepted = true
     }
 
     Glass {
