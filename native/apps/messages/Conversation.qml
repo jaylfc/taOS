@@ -88,9 +88,10 @@ Item {
                     }
                     TaosText {
                         id: subtitle
+                        objectName: "conversationSubtitle"
                         Layout.fillWidth: true
-                        visible: root.engine.selectedTopic !== ""
-                        text: root.engine.selectedTopic
+                        visible: root.engine.selectedSubtitle !== ""
+                        text: root.engine.selectedSubtitle
                         font.pixelSize: Look.line; color: Look.textSecondary; elide: Text.ElideRight
                     }
                 }
@@ -113,6 +114,15 @@ Item {
                         else
                             root.openSearch()
                     }
+                }
+                RoundButton {
+                    id: chatMoreBtn
+                    objectName: "chatMoreBtn"
+                    glyph: "more"
+                    size: root.narrow || header.phone ? Look.minHit : 36
+                    accessibleName: qsTr("Conversation options")
+                    visible: root.engine.selectedId !== ""
+                    onClicked: chatMoreMenu.open()
                 }
             }
         }
@@ -180,7 +190,11 @@ Item {
                     function onModelAboutToBeReset() { view.follow = true }
                     function onAboutToMerge() { view.follow = view.stick }
                 }
-                onContentHeightChanged: holdEnd()
+                onContentHeightChanged: {
+                    if (stick && !moving)
+                        Qt.callLater(() => { if (view.stick && !view.moving) view.toEnd() })
+                    holdEnd()
+                }
                 onOriginYChanged: holdEnd()
                 onHeightChanged: {
                     if (stick) {
@@ -305,10 +319,70 @@ Item {
             // desktop, 12 on a phone) and keeps the pane's right padding.
             Layout.leftMargin: Look.phoneRoom(Window.width) ? 12 : 36 + 32 + 10
             Layout.rightMargin: Look.phoneRoom(Window.width) ? 12 : 36
+            Layout.bottomMargin: implicitHeight > 0 ? 6 : 0
             spacing: 2
+            property double nowEpochMs: Date.now()
+            function formatElapsed(startedMs) {
+                const s = Math.max(0, Math.floor((footerCol.nowEpochMs - (startedMs || 0)) / 1000))
+                if (s < 60) return s + "s"
+                const m = Math.floor(s / 60)
+                const r = s % 60
+                return m + "m " + (r < 10 ? "0" : "") + r + "s"
+            }
+            function phasePhrase(phase, detail) {
+                const p = (phase || "").toLowerCase()
+                if (p === "typing" || (p === "" && (!detail || detail === "")))
+                    return qsTr("typing")
+                let base = qsTr("thinking")
+                if (p === "tool" || p === "tool_call") base = qsTr("using a tool")
+                else if (p === "reading") base = qsTr("reading")
+                else if (p === "writing") base = qsTr("writing")
+                else if (p === "searching") base = qsTr("searching")
+                else if (p === "planning") base = qsTr("planning")
+                else if (p !== "" && p !== "thinking") base = phase
+                return detail && detail !== "" ? (base + " (" + detail + ")") : base
+            }
+            Timer {
+                id: workTimer
+                interval: 1000
+                repeat: true
+                running: root.engine.workingAgents.length > 0
+                triggeredOnStart: true
+                onTriggered: footerCol.nowEpochMs = Date.now()
+            }
+            Column {
+                id: workRow
+                objectName: "workRow"
+                visible: root.engine.workingAgents.length > 0
+                width: parent.width
+                spacing: 2
+                Repeater {
+                    model: root.engine.workingAgents
+                    delegate: RowLayout {
+                        required property var modelData
+                        width: workRow.width
+                        spacing: 8
+                        Rectangle {
+                            Layout.preferredWidth: 8; Layout.preferredHeight: 8
+                            Layout.alignment: Qt.AlignVCenter
+                            radius: 4
+                            color: Look.accent
+                        }
+                        TaosText {
+                            objectName: "workLine_" + modelData.slug
+                            Layout.fillWidth: true
+                            text: modelData.name + " is " + footerCol.phasePhrase(modelData.phase, modelData.detail)
+                                  + " \u00b7 " + footerCol.formatElapsed(modelData.startedMs)
+                            font.pixelSize: Look.line; font.weight: Font.Medium; color: Look.textSecondary
+                            wrapMode: Text.Wrap
+                            Accessible.ignored: false; Accessible.role: Accessible.StaticText; Accessible.name: text
+                        }
+                    }
+                }
+            }
             RowLayout {
                 id: typingRow
-                visible: root.engine.typingText !== ""
+                visible: root.engine.peopleTypingText !== ""
                 width: parent.width
                 spacing: 8
                 Rectangle {
@@ -321,7 +395,7 @@ Item {
                 TaosText {
                     id: typingLine
                     Layout.fillWidth: true
-                    text: root.engine.typingText
+                    text: root.engine.peopleTypingText
                     font.pixelSize: Look.line; font.weight: Font.Medium; color: Look.textSecondary
                     font.italic: false; wrapMode: Text.Wrap
                     objectName: "typingLine"
@@ -489,6 +563,184 @@ Item {
                     asynchronous: true
                     MouseArea { anchors.fill: parent } // keep clicks on image from dismissing scrim
                 }
+            }
+        }
+    }
+
+    // ---- S4: header More menu, Pins sheet, Agent/Channel info sheets -------------------------
+    C.Popup {
+        id: chatMoreMenu
+        objectName: "chatMoreMenu"
+        readonly property bool phone: Look.phoneRoom(parent ? parent.width : 0) || Look.isCompact(parent ? parent.width : 0)
+        readonly property string level: root.engine.selectedNotificationLevel
+        modal: true
+        focus: true
+        closePolicy: C.Popup.CloseOnEscape | C.Popup.CloseOnPressOutside
+        parent: C.Overlay.overlay
+        width: phone ? (parent ? parent.width : 393) : 260
+        x: parent ? (phone ? 0 : Math.max(8, parent.width - width - 16)) : 0
+        y: parent ? (phone ? parent.height - height : Math.min(parent.height - height - 8, 64)) : 0
+        padding: 10
+        background: Rectangle {
+            radius: Look.radiusCard
+            color: Look.ground
+            border.width: 1
+            border.color: Look.hairline
+        }
+        C.Overlay.modal: Rectangle { color: Look.scrim; opacity: chatMoreMenu.phone ? 1 : 0.2 }
+
+        contentItem: Column {
+            spacing: 2
+            TaosText {
+                leftPadding: 10; topPadding: 4; bottomPadding: 4
+                text: qsTr("Notifications")
+                font.pixelSize: Look.small; font.weight: Font.DemiBold; color: Look.textSecondary
+            }
+            Repeater {
+                model: [
+                    { id: "all", label: qsTr("All messages"), iconKind: "bell" },
+                    { id: "mentions", label: qsTr("Mentions only"), iconKind: "at" },
+                    { id: "muted", label: qsTr("Muted"), iconKind: "bell-off" }
+                ]
+                delegate: C.AbstractButton {
+                    id: nOpt
+                    required property var modelData
+                    objectName: "moreNotif_" + modelData.id
+                    width: chatMoreMenu.availableWidth
+                    implicitHeight: Math.max(chatMoreMenu.phone ? Look.minHit : 36, nRow.implicitHeight + 12)
+                    hoverEnabled: true
+                    focusPolicy: Qt.StrongFocus
+                    Accessible.role: Accessible.RadioButton
+                    Accessible.name: modelData.label
+                    Accessible.checked: chatMoreMenu.level === modelData.id
+                    onClicked: {
+                        root.engine.setNotificationLevel(root.engine.selectedId, modelData.id)
+                        chatMoreMenu.close()
+                    }
+                    background: Rectangle { radius: Look.radiusControl; color: nOpt.hovered ? Look.hover : "transparent" }
+                    contentItem: RowLayout {
+                        id: nRow
+                        anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10
+                        spacing: 10
+                        Glyph { visible: nOpt.modelData.iconKind === "bell"; name: "bell"; size: 16; color: Look.textSecondary }
+                        Glyph { visible: nOpt.modelData.iconKind === "bell-off"; name: "bell-off"; size: 16; color: Look.textSecondary }
+                        MIcon { visible: nOpt.modelData.iconKind === "at"; name: "at"; size: 16; color: Look.textSecondary }
+                        TaosText { Layout.fillWidth: true; text: nOpt.modelData.label; font.pixelSize: Look.line }
+                        Glyph { name: "check"; size: 16; color: Look.accent; visible: chatMoreMenu.level === nOpt.modelData.id }
+                    }
+                }
+            }
+            Rectangle { width: chatMoreMenu.availableWidth; height: 1; color: Look.hairline }
+            C.AbstractButton {
+                id: pinsOpt
+                objectName: "morePins"
+                width: chatMoreMenu.availableWidth
+                implicitHeight: Math.max(chatMoreMenu.phone ? Look.minHit : 36, pRow.implicitHeight + 12)
+                hoverEnabled: true
+                focusPolicy: Qt.StrongFocus
+                Accessible.role: Accessible.MenuItem
+                Accessible.name: qsTr("Pinned messages")
+                onClicked: {
+                    chatMoreMenu.close()
+                    root.engine.loadChannelPins(root.engine.selectedId)
+                    pinsSheet.open()
+                }
+                background: Rectangle { radius: Look.radiusControl; color: pinsOpt.hovered ? Look.hover : "transparent" }
+                contentItem: RowLayout {
+                    id: pRow
+                    anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10
+                    spacing: 10
+                    Glyph { name: "pin"; size: 16; color: Look.textSecondary }
+                    TaosText { Layout.fillWidth: true; text: qsTr("Pinned messages"); font.pixelSize: Look.line }
+                }
+            }
+            C.AbstractButton {
+                id: infoOpt
+                objectName: "moreInfo"
+                width: chatMoreMenu.availableWidth
+                implicitHeight: Math.max(chatMoreMenu.phone ? Look.minHit : 36, iRow.implicitHeight + 12)
+                hoverEnabled: true
+                focusPolicy: Qt.StrongFocus
+                Accessible.role: Accessible.MenuItem
+                Accessible.name: root.engine.selectedIsAgent ? qsTr("Agent info") : qsTr("Channel info")
+                onClicked: {
+                    chatMoreMenu.close()
+                    if (root.engine.selectedIsAgent)
+                        agentInfoSheet.show(root.engine.selectedAgent)
+                    else
+                        channelInfoSheet.open()
+                }
+                background: Rectangle { radius: Look.radiusControl; color: infoOpt.hovered ? Look.hover : "transparent" }
+                contentItem: RowLayout {
+                    id: iRow
+                    anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10
+                    spacing: 10
+                    Glyph { name: "info"; size: 16; color: Look.textSecondary }
+                    TaosText {
+                        Layout.fillWidth: true
+                        text: root.engine.selectedIsAgent ? qsTr("Agent info") : qsTr("Channel info")
+                        font.pixelSize: Look.line
+                    }
+                }
+            }
+        }
+    }
+
+    PinsSheet {
+        id: pinsSheet
+        engine: root.engine
+        onJumpRequested: (messageId) => root.engine.jumpToMessage(messageId)
+    }
+
+    AgentInfoSheet {
+        id: agentInfoSheet
+        engine: root.engine
+    }
+
+    C.Popup {
+        id: channelInfoSheet
+        objectName: "channelInfoSheet"
+        modal: true
+        focus: true
+        closePolicy: C.Popup.CloseOnEscape | C.Popup.CloseOnPressOutside
+        parent: C.Overlay.overlay
+        width: Math.min(360, (parent ? parent.width : 400) - 32)
+        x: parent ? Math.round((parent.width - width) / 2) : 0
+        y: parent ? Math.round((parent.height - height) / 2) : 0
+        padding: 18
+        background: Rectangle {
+            radius: Look.radiusCard
+            color: Look.ground
+            border.width: 1
+            border.color: Look.hairline
+        }
+        C.Overlay.modal: Rectangle { color: Look.scrim }
+        contentItem: ColumnLayout {
+            spacing: 8
+            TaosText {
+                Layout.fillWidth: true
+                text: root.engine.selectedName
+                font.pixelSize: Look.title; font.weight: Font.Bold
+                elide: Text.ElideRight
+            }
+            TaosText {
+                Layout.fillWidth: true
+                visible: root.engine.selectedTopic !== ""
+                text: root.engine.selectedTopic
+                font.pixelSize: Look.line; color: Look.textSecondary; wrapMode: Text.Wrap
+            }
+            TaosText {
+                Layout.fillWidth: true
+                text: qsTr("Members: %1").arg(root.engine.selectedMembers.length)
+                font.pixelSize: Look.line; color: Look.textSecondary
+            }
+            TaosText {
+                objectName: "channelInfoNotif"
+                Layout.fillWidth: true
+                readonly property string lvl: root.engine.selectedNotificationLevel
+                readonly property string lvlLabel: lvl === "muted" ? qsTr("Muted") : (lvl === "mentions" ? qsTr("Mentions only") : qsTr("All messages"))
+                text: qsTr("Notifications: %1").arg(lvlLabel)
+                font.pixelSize: Look.line; color: Look.textSecondary
             }
         }
     }

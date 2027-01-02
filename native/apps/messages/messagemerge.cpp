@@ -35,6 +35,10 @@ void MessageModel::merge(QList<Msg> msgs, const QList<Msg> &locals)
             ++at;
         if (at < m_msgs.size()) {
             next.expanded = m_msgs[at].expanded; // the reader's, not the server's
+            if (next.receipt.isEmpty())
+                next.receipt = m_msgs[at].receipt;
+            if (next.receiptAt <= 0)
+                next.receiptAt = m_msgs[at].receiptAt;
             if (at != i) {
                 beginMoveRows({}, at, at, {}, i);
                 m_msgs.move(at, i);

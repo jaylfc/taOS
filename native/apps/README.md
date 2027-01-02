@@ -57,7 +57,7 @@ The native Weather app (`weather`, `taos-weather`) follows the same steps as the
 
 ## Messages
 
-The native Messages app (`messages`, `taos-messages`) provides message actions via a dimmed long-press action sheet with message preview on phone and a compact non-dimming menu (right-click or hover buttons) on desktop. Actions cover five quick reactions (no full emoji picker yet), reply, copy, edit, pin, mark unread from here, and delete (kept in place as "Message deleted"). In-conversation search (header search button or `Ctrl+F`) queries `/api/chat/search`, jumps to matches (loading earlier pages when needed), and highlights the target message; `--message <id>` deep-links directly to a message.
+The native Messages app (`messages`, `taos-messages`) provides message actions via a dimmed long-press action sheet with message preview on phone and a compact non-dimming menu (right-click or hover buttons) on desktop. Actions cover five quick reactions (no full emoji picker yet), reply, copy, edit, pin, mark unread from here, and delete (kept in place as "Message deleted"). In-conversation search (header search button or `Ctrl+F`) queries `/api/chat/search`, jumps to matches (loading earlier pages when needed), and highlights the target message; `--message <id>` deep-links directly to a message. Messages also shows sent, delivered, and seen receipt ticks on outgoing messages, the agent's model and machine under its name in direct chats, live agent activity with elapsed seconds and stall watch, and a header More menu for notification levels, the pinned messages sheet, and agent or channel info.
 
 ## Agents
 

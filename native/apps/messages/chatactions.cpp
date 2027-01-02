@@ -154,11 +154,13 @@ void ChatEngine::setNotificationLevel(const QString &id, const QString &level)
     const QString before = m_levels.value(id);
     m_levels.insert(id, level);
     rebuildChannels();
+    if (id == m_selected) Q_EMIT notificationLevelChanged();
     client()->http(u"PUT"_s, channelPath(id) + u"/notification-level"_s, {}, QJsonObject{{u"level"_s, level}})
         ->then(this, [this, id, before](const Taos::Result &r) {
             if (!r.ok()) {
                 m_levels.insert(id, before);
                 rebuildChannels();
+                if (id == m_selected) Q_EMIT notificationLevelChanged();
             }
             Q_EMIT rowActionFinished(id, r.ok(), r.ok() ? QString() : r.error.userMessage());
         });

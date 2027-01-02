@@ -30,6 +30,13 @@ class ChatEngine : public QObject
     Q_PROPERTY(QString selectedSection READ selectedSection NOTIFY selectedInfoChanged)
     Q_PROPERTY(QString selectedType READ selectedType NOTIFY selectedInfoChanged)
     Q_PROPERTY(QString selectedTopic READ selectedTopic NOTIFY selectedInfoChanged)
+    Q_PROPERTY(QString selectedSubtitle READ selectedSubtitle NOTIFY selectedInfoChanged)
+    Q_PROPERTY(QString selectedNotificationLevel READ selectedNotificationLevel NOTIFY notificationLevelChanged)
+    Q_PROPERTY(QVariantList workingAgents READ workingAgents NOTIFY typingChanged)
+    Q_PROPERTY(QString peopleTypingText READ peopleTypingText NOTIFY typingChanged)
+    Q_PROPERTY(QVariantList channelPins READ channelPins NOTIFY channelPinsChanged)
+    Q_PROPERTY(bool pinsLoading READ pinsLoading NOTIFY channelPinsChanged)
+    Q_PROPERTY(QString pinsError READ pinsError NOTIFY channelPinsChanged)
     Q_PROPERTY(QStringList selectedMembers READ selectedMembers NOTIFY selectedInfoChanged)
     Q_PROPERTY(bool channelsLoaded READ channelsLoaded NOTIFY channelsChanged)
     Q_PROPERTY(bool channelsLoading READ channelsLoading NOTIFY channelsChanged)
@@ -93,6 +100,13 @@ public:
     QString selectedSection() const;
     QString selectedType() const;
     QString selectedTopic() const;
+    QString selectedSubtitle() const;
+    QString selectedNotificationLevel() const;
+    QVariantList workingAgents() const { return m_workingAgents; }
+    QString peopleTypingText() const { return m_peopleTypingText; }
+    QVariantList channelPins() const { return m_channelPins; }
+    bool pinsLoading() const { return m_pinsLoading; }
+    QString pinsError() const { return m_pinsError; }
     QStringList selectedMembers() const;
     QString filter() const { return m_filter; }
     void setFilter(const QString &);
@@ -199,6 +213,10 @@ public:
     Q_INVOKABLE void deleteMessage(const QString &messageId);
     Q_INVOKABLE void toggleReaction(const QString &messageId, const QString &emoji);
     Q_INVOKABLE void togglePin(const QString &messageId);
+    Q_INVOKABLE void loadChannelPins(const QString &channelId);
+    Q_INVOKABLE void unpinById(const QString &channelId, const QString &messageId);
+    Q_INVOKABLE void fetchReceipts(const QString &channelId);
+    Q_INVOKABLE void markLatestIncomingSeen();
     Q_INVOKABLE void markUnreadFrom(const QString &messageId);
     Q_INVOKABLE void clearMessageActionError();
     /// In-conversation search and jump-to-message (messagesearch.cpp).
@@ -225,6 +243,9 @@ Q_SIGNALS:
     /// What a row's menu asked for is done (`ok`) or was refused; `words` is what to tell the person, if anything.
     void rowActionFinished(const QString &id, bool ok, const QString &words);
     void stallChanged();
+    void notificationLevelChanged();
+    void workChanged();
+    void channelPinsChanged();
     /// The open conversation got a message at the end (`own`: it is the person's). The view scrolls or counts it.
     void messageAppended(bool own);
     /// Someone else's message arrived in the open conversation (for the live region).
@@ -255,6 +276,7 @@ private:
     void fetchArchivedChannels();
     void closeConversation();
     void fetchAgents();
+    void fetchAgentDirectory();
     void fetchMessages();
     void openStream();
     void onFrame(const QJsonObject &f);
@@ -270,6 +292,7 @@ private:
     void setAttachmentNotice(const QString &msg);
     void setMessageActionError(const QString &msg);
     void fetchPins(const QString &channelId);
+    void handleReceiptFrame(const QJsonObject &f);
     void resetSearchState(bool keepPendingJump = false);
     void resolvePendingJump(bool loadOk = true);
     void sendLocal(const QString &localId, const QString &text, const QJsonArray &attachments = {}, const QString &threadId = {});
@@ -287,7 +310,7 @@ private:
     QString agentDm(const QString &agent) const; // the id of the conversation with this agent, or empty
     void tickTimers();
 
-    struct Typing { QString phase; QString detail; qint64 until = 0; bool agent = false; };
+    struct Typing { QString phase; QString detail; qint64 startedMs = 0; qint64 until = 0; bool agent = false; };
 
     QPointer<Taos::Client> m_client;
     bool m_running = false;
@@ -348,6 +371,14 @@ private:
     qint64 m_watchActivity = 0;
     QString m_stallText;
     bool m_stalled = false;
+    QVariantList m_workingAgents;
+    QString m_peopleTypingText;
+    QVariantList m_channelPins;
+    bool m_pinsLoading = false;
+    QString m_pinsError;
+    QHash<QString, QString> m_agentMachines;
+    QSet<QString> m_receiptSeenSent;
+    QSet<QString> m_receiptSeenInFlight;
     int m_unreadAtOpen = 0;
     bool m_unreadLoaded = false;
     bool m_awaitUnread = false;

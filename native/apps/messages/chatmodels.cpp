@@ -78,7 +78,8 @@ QHash<int, QByteArray> MessageModel::roleNames() const
             {DeletedRole, "deleted"}, {EditedRole, "edited"}, {LongRole, "isLong"}, {ExpandedRole, "expanded"},
             {ReactionsTextRole, "reactionsText"}, {ReactionsRole, "reactions"}, {ReplyCountRole, "replyCount"},
             {CreatedAtRole, "createdAt"}, {LocalRole, "isLocal"}, {PinnedRole, "pinned"},
-            {ParentIdRole, "parentId"}, {ReplyAuthorRole, "replyAuthor"}, {ReplyPreviewRole, "replyPreview"}};
+            {ParentIdRole, "parentId"}, {ReplyAuthorRole, "replyAuthor"}, {ReplyPreviewRole, "replyPreview"},
+            {ReceiptRole, "receipt"}, {ReceiptAtRole, "receiptAt"}, {IsLatestOwnRole, "isLatestOwn"}};
 }
 
 bool MessageModel::startsRun(int row) const
@@ -158,6 +159,9 @@ QVariant MessageModel::data(const QModelIndex &i, int role) const
     case CreatedAtRole: return m.createdAt;
     case LocalRole: return !m.localId.isEmpty();
     case PinnedRole: return !m.id.isEmpty() && m_pinnedIds.contains(m.id);
+    case ReceiptRole: return m.receipt;
+    case ReceiptAtRole: return m.receiptAt > 0 ? clockTime(m.receiptAt) : QString();
+    case IsLatestOwnRole: return row == latestOwnRow();
     case ParentIdRole: return m.threadId;
     case ReplyAuthorRole: {
         if (m.threadId.isEmpty())
@@ -237,6 +241,8 @@ int MessageModel::add(const Msg &m)
     m_msgs.insert(row, m);
     endInsertRows();
     refreshAround(row);
+    if (!m_msgs.isEmpty())
+        emit dataChanged(index(0), index(int(m_msgs.size()) - 1), {IsLatestOwnRole});
     return row;
 }
 
@@ -280,6 +286,8 @@ void MessageModel::replaceLocal(const QString &localId, const Msg &m)
     m_msgs[row] = m;
     emit dataChanged(index(row), index(row));
     refreshAround(row + 1);
+    if (!m_msgs.isEmpty())
+        emit dataChanged(index(0), index(int(m_msgs.size()) - 1), {IsLatestOwnRole});
 }
 
 void MessageModel::setFailed(const QString &localId, const QString &error)
@@ -349,6 +357,8 @@ void MessageModel::markDeleted(const QString &id, double at)
     m_msgs[row].deleted = true;
     Q_UNUSED(at)
     emit dataChanged(index(row), index(row), {DeletedRole});
+    if (!m_msgs.isEmpty())
+        emit dataChanged(index(0), index(int(m_msgs.size()) - 1), {IsLatestOwnRole});
 }
 
 void MessageModel::setReactions(const QString &id, const QJsonValue &r)
@@ -420,6 +430,39 @@ void MessageModel::setPinned(const QString &id, bool pinned)
     const int row = indexOfId(id);
     if (row >= 0)
         emit dataChanged(index(row), index(row), {PinnedRole});
+}
+
+void MessageModel::setReceipt(const QString &id, const QString &state, double at)
+{
+    const int row = indexOfId(id);
+    if (row < 0)
+        return;
+    auto rank = [](const QString &s) {
+        if (s == u"seen"_s) return 3;
+        if (s == u"delivered"_s) return 2;
+        if (s == u"sent"_s) return 1;
+        return 0;
+    };
+    const int nextRank = rank(state);
+    const int curRank = rank(m_msgs[row].receipt);
+    if (nextRank < curRank)
+        return;
+    if (nextRank == curRank && (at <= 0 || m_msgs[row].receiptAt > 0))
+        return;
+    m_msgs[row].receipt = state;
+    if (at > 0)
+        m_msgs[row].receiptAt = at;
+    emit dataChanged(index(row), index(row), {ReceiptRole, ReceiptAtRole});
+}
+
+int MessageModel::latestOwnRow() const
+{
+    for (int i = int(m_msgs.size()) - 1; i >= 0; --i) {
+        const Msg &m = m_msgs[i];
+        if (m.own && !m.deleted && !m.id.isEmpty() && m.localId.isEmpty())
+            return i;
+    }
+    return -1;
 }
 
 void MessageModel::setCurrentUser(const QString &uid)
