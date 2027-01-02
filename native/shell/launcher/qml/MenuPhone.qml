@@ -4,23 +4,71 @@ import Taos.Launcher
 
 // The phone: the pinned apps in four columns, "All apps", and a dock with the first four pinned apps. On the home screen
 // the page lies over the wallpaper (Launcher.qml draws a ground only behind lists), so what carries text here stands on
-// glass of its own. The home button always ends on this page, at its top.
+// glass of its own. The all-apps drawer slides up over the home page and follows the finger.
 Item {
     id: m
     objectName: "phonePage"
-    property bool allOpen: false
+    readonly property int bottomEdgeGuard: 24   // KWin overview owns the lowest 24 px
+    property real openAmount: 0                 // 0 = home page, 1 = all-apps drawer open
+    readonly property bool allOpen: openAmount >= 0.999
+    property bool drawerActive: false           // true once movement leaves 0 until returned to 0
+    property string savedSort: ""
+    property bool opening: false
+    property bool scrollingGrid: false
+    property real gridStartY: 0
+    property bool openCanceled: false
+    property real openStartY: 0
     readonly property real edge: Style.space(12)
     readonly property real gap: Style.space(8)
-    readonly property bool pageOn: !allOpen && !Launcher.actionsMode
+    readonly property bool pageOn: openAmount < 0.999 && !Launcher.actionsMode
 
+    function animateDrawerTo(target) {
+        slideAnim.stop()
+        if (Style.reduceMotion) {
+            openAmount = target
+            return
+        }
+        slideAnim.to = target
+        slideAnim.duration = 220
+        slideAnim.start()
+    }
+    function openDrawer() {
+        drawer.resetScroll()
+        animateDrawerTo(1)
+    }
+    function closeDrawer() {
+        animateDrawerTo(0)
+    }
     function goHome() {
-        allOpen = false;
-        grid.positionViewAtBeginning();
+        slideAnim.stop()
+        openAmount = 0
+        grid.positionViewAtBeginning()
     }
-    onAllOpenChanged: {
-        Launcher.menu.setLayout(allOpen ? "phone-all" : "phone");
-        if (allOpen) all.showRow(0);
+
+    onOpenAmountChanged: {
+        if (openAmount > 0.001 && !drawerActive) {
+            drawerActive = true
+            savedSort = Launcher.menu.sort
+            Launcher.menu.setSort("az")
+            Launcher.menu.setLayout("phone-all")
+            drawer.resetScroll()
+        } else if (openAmount <= 0.001 && drawerActive) {
+            drawerActive = false
+            if (savedSort !== "") {
+                Launcher.menu.setSort(savedSort)
+                savedSort = ""
+            }
+            Launcher.menu.setLayout("phone")
+        }
     }
+
+    NumberAnimation {
+        id: slideAnim
+        target: m
+        property: "openAmount"
+        easing.type: Easing.OutCubic
+    }
+
     Component.onCompleted: Launcher.menu.setLayout("phone")
     Connections { target: Launcher; function onShowWindow() { m.goHome() } }
 
@@ -43,7 +91,7 @@ Item {
         cellWidth: width / 4
         cellHeight: Style.space(116)
         clip: true
-        interactive: contentHeight > height
+        interactive: contentHeight > height && !m.opening
         boundsBehavior: Flickable.StopAtBounds
         model: Launcher.menu.gridPins
         onCellWidthChanged: Launcher.menu.setColumns("pinned", 4)
@@ -57,8 +105,8 @@ Item {
             appId: model.appId; name: model.name; icon: model.icon; hasIcon: model.hasIcon
             locationLabel: model.locationLabel; locationKind: model.locationKind
             selected: Launcher.menu.zone === "pinned" && Launcher.menu.index === place
-            onActivated: Launcher.menu.activate("pinned", place)
-            onContextRequested: Launcher.menu.openContextFor("pinned", place)
+            onActivated: if (!m.opening && m.openAmount <= 0.001) Launcher.menu.activate("pinned", place)
+            onContextRequested: if (!m.opening && m.openAmount <= 0.001) Launcher.menu.openContextFor("pinned", place)
             onHovered: Launcher.menu.hover("pinned", place)
         }
     }
@@ -79,7 +127,7 @@ Item {
         anchors.horizontalCenter: parent.horizontalCenter
         y: dock.y - m.gap - height
         text: qsTr("All apps")
-        onPressed: m.allOpen = true
+        onPressed: m.openDrawer()
     }
     PhoneDock {
         id: dock
@@ -90,30 +138,164 @@ Item {
         y: parent.height - height - m.edge
     }
 
-    // ------------------------------------------------ every app
-    PhoneButton {
-        id: back
-        visible: m.allOpen && !Launcher.actionsMode
-        x: m.edge
-        text: qsTr("Back")
-        onPressed: m.allOpen = false
+    // Gradual dim over home page as the drawer rises (max 40%).
+    Rectangle {
+        anchors.fill: parent
+        visible: m.openAmount > 0.001 && !Launcher.actionsMode
+        color: Style.scrim
+        opacity: Math.min(0.4, 0.4 * m.openAmount)
+        Accessible.ignored: true
     }
-    AllApps {
-        id: all
-        visible: back.visible
-        touch: true
-        y: back.height + m.gap
-        width: parent.width - (letters.visible ? letters.width : 0)
-        height: parent.height - y
+
+    // One passive PointHandler overlay above the page: sees touches starting on tiles, dock, or bare wallpaper,
+    // never blocks tap/long-press, respects lowest 24 px and scrollable grid.
+    Timer {
+        id: openEndTimer
+        interval: 0
+        repeat: false
+        onTriggered: {
+            const wasScrolling = m.scrollingGrid
+            const wasOpening = m.opening
+            m.scrollingGrid = false
+            m.opening = false
+            if (wasScrolling) return
+            if (wasOpening) {
+                const curAmt = m.openAmount
+                if (openPoint.canceled)
+                    m.animateDrawerTo(0)
+                else if (curAmt >= 0.28 || openPoint.velY < -450)
+                    m.animateDrawerTo(1)
+                else
+                    m.animateDrawerTo(0)
+            }
+        }
     }
-    PhoneLetters {
-        id: letters
-        visible: back.visible && Launcher.menu.sort === "az"
-        anchors.right: parent.right
-        y: all.y + all.headH
-        width: Style.space(48)
-        height: all.height - all.headH - m.edge
-        onJump: (row) => all.showRow(row)
+
+    Item {
+        id: openOverlay
+        anchors.fill: parent
+        z: 10
+        visible: m.pageOn
+        PointHandler {
+            id: openPoint
+            target: null
+            acceptedDevices: PointerDevice.TouchScreen | PointerDevice.Stylus
+            grabPermissions: PointerHandler.ApprovesTakeOverByAnything
+            property real pressLocalY: 0
+            property real pressLocalX: 0
+            property real lastLocalY: 0
+            property real lastTime: 0
+            property real velY: 0
+            property bool tracking: false
+            property bool ignored: false
+            property bool canceled: false
+
+            onGrabChanged: (transition, point) => {
+                if (transition === PointerDevice.CancelGrabExclusive
+                    || transition === PointerDevice.CancelGrabPassive
+                    || ((transition === PointerDevice.UngrabExclusive
+                         || transition === PointerDevice.UngrabPassive)
+                        && point.state !== EventPoint.Released)) {
+                    canceled = true
+                    openEndTimer.stop()
+                    tracking = false
+                    m.scrollingGrid = false
+                    if (m.opening) {
+                        m.opening = false
+                        m.animateDrawerTo(0)
+                    }
+                }
+            }
+            onCanceled: {
+                canceled = true
+                openEndTimer.stop()
+                if (m.opening) {
+                    m.opening = false
+                    m.animateDrawerTo(0)
+                }
+                m.scrollingGrid = false
+                tracking = false
+            }
+            onActiveChanged: {
+                if (active) {
+                    openEndTimer.stop()
+                    canceled = false
+                    ignored = false
+                    tracking = true
+                    const pressLocal = m.mapFromItem(null, point.scenePressPosition)
+                    pressLocalX = pressLocal.x
+                    pressLocalY = pressLocal.y
+                    lastLocalY = pressLocal.y
+                    lastTime = Date.now()
+                    velY = 0
+                    if (pressLocal.y >= m.height - m.bottomEdgeGuard) {
+                        ignored = true
+                        return
+                    }
+                    m.openStartY = pressLocal.y
+                    m.gridStartY = grid.contentY
+                } else if (tracking) {
+                    tracking = false
+                    openEndTimer.restart()
+                }
+            }
+            onPointChanged: {
+                if (!active || !tracking || ignored) return
+                const curLocal = m.mapFromItem(null, point.scenePosition)
+                const now = Date.now()
+                const dt = Math.max(1, now - lastTime)
+                velY = ((curLocal.y - lastLocalY) / dt) * 1000
+                lastLocalY = curLocal.y
+                lastTime = now
+                const dy = pressLocalY - curLocal.y
+                if (!m.opening && !m.scrollingGrid) {
+                    if (Math.abs(dy) < 12) return
+                    if (dy < 0) {
+                        ignored = true
+                        return
+                    }
+                    const inGrid = pressLocalX >= grid.x && pressLocalX <= grid.x + grid.width
+                                && pressLocalY >= grid.y && pressLocalY <= grid.y + grid.height
+                    if (inGrid && grid.contentHeight > grid.height && grid.contentY + grid.height < grid.contentHeight - 1) {
+                        m.scrollingGrid = true
+                        const maxY = Math.max(0, grid.contentHeight - grid.height)
+                        grid.contentY = Math.max(0, Math.min(maxY, m.gridStartY + dy))
+                        return
+                    }
+                    slideAnim.stop()
+                    m.opening = true
+                }
+                if (m.scrollingGrid) {
+                    const maxY = Math.max(0, grid.contentHeight - grid.height)
+                    grid.contentY = Math.max(0, Math.min(maxY, m.gridStartY + dy))
+                    return
+                }
+                if (m.opening) {
+                    m.openAmount = Math.max(0, Math.min(1, dy / Math.max(1, m.height)))
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------ slide-up drawer
+    PhoneDrawer {
+        id: drawer
+        visible: m.openAmount > 0.001 && !Launcher.actionsMode
+        x: 0
+        y: m.height * (1 - m.openAmount)
+        width: m.width
+        height: m.height
+        openAmount: m.openAmount
+        onCloseRequested: m.closeDrawer()
+        onAppLaunched: m.goHome()
+        onDragProgress: (amt) => { slideAnim.stop(); m.openAmount = amt }
+        onDragFinished: (amt, velY) => {
+            if (amt <= 0.72 || velY > 450)
+                m.animateDrawerTo(0)
+            else
+                m.animateDrawerTo(1)
+        }
+        onDragCancelled: m.animateDrawerTo(1)
     }
 
     ActionsList { visible: Launcher.actionsMode; anchors.fill: parent }

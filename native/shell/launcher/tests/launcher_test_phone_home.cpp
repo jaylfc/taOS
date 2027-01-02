@@ -248,7 +248,7 @@ private slots:
         load({ 360, 736 });
         QCOMPARE(small().join("; "), QString());
         tap(text("All apps"));
-        QVERIFY(text("Back") && named("letterRail") && !named("phoneDock"));
+        QVERIFY(named("drawerGrab") && named("letterRail") && !named("phoneDock"));
         QCOMPARE(small().join("; "), QString());
         m_c->show();
         m_c->setQuery(">");
@@ -319,7 +319,7 @@ private slots:
         QTest::qWait(60);
         QVERIFY2(atHome(&why), qPrintable(why));
         tap(text("All apps"));
-        tap(text("Back"));
+        tap(named("drawerGrab"));
         QVERIFY2(atHome(&why), qPrintable(why));
     }
     void anAppOnAnotherMachineSaysSoAndMovesNoIcon() {

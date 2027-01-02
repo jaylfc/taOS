@@ -215,6 +215,45 @@ bool MenuController::hasLetter(const QString &letter) const {
     return row >= 0 && m_all.data(m_all.index(row), AppListModel::SectionRole).toString() == letter;
 }
 
+QString MenuController::letterForRow(int row) const {
+    if (row < 0 || row >= m_all.count()) return {};
+    return m_all.data(m_all.index(row), AppListModel::SectionRole).toString();
+}
+
+QVariantList MenuController::allSections() const {
+    QVariantList out;
+    QString current;
+    QVariantList apps;
+    int firstRow = 0;
+    const auto flush = [&] {
+        if (!current.isEmpty() || !apps.isEmpty())
+            out.append(QVariantMap{ { QStringLiteral("letter"), current },
+                                    { QStringLiteral("firstRow"), firstRow },
+                                    { QStringLiteral("apps"), apps } });
+        apps.clear();
+    };
+    for (int i = 0; i < m_all.count(); ++i) {
+        const QModelIndex at = m_all.index(i);
+        const QString sec = m_all.data(at, AppListModel::SectionRole).toString();
+        if (i == 0 || sec != current) {
+            if (i > 0) flush();
+            current = sec;
+            firstRow = i;
+        }
+        apps.append(QVariantMap{
+            { QStringLiteral("index"), i },
+            { QStringLiteral("appId"), m_all.data(at, AppListModel::IdRole).toString() },
+            { QStringLiteral("name"), m_all.data(at, AppListModel::NameRole).toString() },
+            { QStringLiteral("icon"), m_all.data(at, AppListModel::IconRole).toString() },
+            { QStringLiteral("hasIcon"), m_all.data(at, AppListModel::HasIconRole).toBool() },
+            { QStringLiteral("locationLabel"), m_all.data(at, AppListModel::LocationLabelRole).toString() },
+            { QStringLiteral("locationKind"), m_all.data(at, AppListModel::LocationKindRole).toString() },
+        });
+    }
+    flush();
+    return out;
+}
+
 void MenuController::setColumns(const QString &zone, int columns) {
     m_nav.setZone(zone, m_nav.count(zone), columns);
 }

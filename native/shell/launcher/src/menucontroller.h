@@ -85,6 +85,7 @@ class MenuController : public QObject {
     Q_PROPERTY(QStringList footerLabels READ footerLabels NOTIFY footerChanged)
     Q_PROPERTY(int pinnedCount READ pinnedCount NOTIFY modelsChanged)
     Q_PROPERTY(int allCount READ allCount NOTIFY modelsChanged)
+    Q_PROPERTY(QVariantList allSections READ allSections NOTIFY modelsChanged)
     Q_PROPERTY(QString currentName READ currentName NOTIFY cursorChanged)
     Q_PROPERTY(bool touch READ touch NOTIFY touchChanged)            // phone style: words for a finger, no key names
     Q_PROPERTY(int recentCount READ recentCount NOTIFY modelsChanged)
@@ -131,6 +132,7 @@ public:
     QStringList footerLabels() const;
     int pinnedCount() const { return m_pinned.count(); }
     int allCount() const { return m_all.count(); }
+    QVariantList allSections() const;
     int recentCount() const { return m_recent.count(); }
     QString currentName() const { return currentApp().name; }
     bool touch() const { return m_style.startsWith(QLatin1String("phone")); }
@@ -139,6 +141,7 @@ public:
     // last one the last. -1: the list is not by letter, or empty.
     Q_INVOKABLE int rowForLetter(const QString &letter) const;
     Q_INVOKABLE bool hasLetter(const QString &letter) const;
+    Q_INVOKABLE QString letterForRow(int row) const;
     Q_INVOKABLE bool quickAction(const QString &actionId);     // run one action node by id (the text style's gestures)
     MenuNav &nav() { return m_nav; }
     // the app under the cursor, or an empty one

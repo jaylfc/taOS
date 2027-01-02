@@ -54,7 +54,9 @@ Data classes (C++, exposed to QML as singletons in module `Taos.Bar`):
 
 On the phone (`--home`) the pinned grid starts with the phone's own apps (Messages, Decisions, Camera, Photos, Phone, SMS and so on;
 a missing app leaves no gap), and All apps leaves out a short list of helper entries (`phoneHiddenIds` in `launcher/src/appmenu.cpp`),
-which search still finds. Saved pins always win.
+which search still finds. Saved pins always win. Swiping up anywhere above the lowest 24 px (or tapping the All apps pill) slides up the
+A-Z 4-column All apps drawer (`PhoneDrawer.qml`) over the dimmed home page, with a 48 px tap-and-drag letter rail and floating letter bubble
+(`PhoneLetters.qml`) and a centred `"Back to the home page"` grab bar (`drawerGrab`) alongside pull-down-to-close from the top of the list.
 
 ### The Window menu
 Every focused window has a **Window** menu in the bar: Minimise, Full Size (ticked while it fills the screen), Move
